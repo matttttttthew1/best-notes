@@ -25,10 +25,13 @@ export const TOOL_ORDER = Object.keys(TOOLS);
 export const isInk = (t) => !!TOOLS[t] && TOOLS[t].thinning !== undefined;
 
 export const PAPER = {
-  white: { bg: '#FFFFFF', line: '#D2DAE5', dot: '#B5BFCC', ink: '#16181D' },
-  black: { bg: '#141517', line: '#30343A', dot: '#4A4F57', ink: '#F2F3F5' },
+  white: { bg: '#FFFFFF', line: '#D2DAE5', dot: '#B5BFCC', grid: '#DCE2EA', eng: '#CBE3D1', engBold: '#86B994', ink: '#16181D' },
+  black: { bg: '#141517', line: '#30343A', dot: '#4A4F57', grid: '#2B2F35', eng: '#21362A', engBold: '#3A6347', ink: '#F2F3F5' },
 };
-const LINE_GAP = 32, LINE_TOP = 100, DOT_GAP = 25;
+const LINE_GAP = 32, LINE_TOP = 100, DOT_GAP = 25, GRID_GAP = 25;
+// Engineering paper, on every page (units): a header of three boxes (name, date, page), then a grid of
+// 5 squares per inch inside a border, 8 inches wide, ending on a whole square above the page's foot.
+const ENG = { gap: 20, left: 25, right: 825, headTop: 20, headBottom: 70, cols: [475, 675], top: 80, foot: 20 };
 
 // 'ink' is the default pen colour: black on white paper, white on black paper.
 export const inkColor = (c, paper) => (c === 'ink' ? PAPER[paper].ink : c);
@@ -384,10 +387,10 @@ export function offsets(pages) {
 }
 
 /**
- * Paper for canvas rows a..b (px). Canvas row 0 is note height y0, and the page spans canvas columns ox..ox + w;
- * lines and dots run on across pages.
+ * Paper for canvas rows a..b (px). Canvas row 0 is note height y0, and the page spans canvas columns ox..ox + w and
+ * note heights pTop..pBot. Lines, dots and grid squares run on across pages; engineering paper starts again on each.
  */
-function drawPaper(ctx, paper, pattern, ox, w, a, b, y0, k) {
+function drawPaper(ctx, paper, pattern, ox, w, a, b, y0, k, pTop, pBot) {
   const P = PAPER[paper] || PAPER.white, u0 = y0 + a / k, u1 = y0 + b / k;
   ctx.fillStyle = P.bg;
   ctx.fillRect(ox, a, w, b - a);
@@ -411,6 +414,31 @@ function drawPaper(ctx, paper, pattern, ox, w, a, b, y0, k) {
       }
     }
     ctx.fill();
+  } else if (pattern === 'grid') {
+    ctx.fillStyle = P.grid;
+    const t = Math.max(1, Math.round(k * 0.7));
+    for (let y = Math.max(1, Math.ceil(u0 / GRID_GAP)) * GRID_GAP; y < u1; y += GRID_GAP) {
+      const py = Math.round((y - y0) * k);
+      if (py >= a && py < b) ctx.fillRect(ox, py, w, Math.min(t, b - py));
+    }
+    for (let x = GRID_GAP; x < PAGE_W; x += GRID_GAP) ctx.fillRect(Math.round(ox + x * k), a, t, b - a);
+  } else if (pattern === 'engineering') {
+    const thin = Math.max(1, Math.round(k * 0.6)), bold = Math.max(1, Math.round(k * 1.4));
+    const X = (x) => Math.round(ox + x * k), Y = (y) => Math.round((pTop + y - y0) * k);
+    const across = (y, t) => { const py = Y(y); if (py + t > a && py < b) ctx.fillRect(X(ENG.left), py, X(ENG.right) - X(ENG.left) + t, t); };
+    const down = (x, ya, yb, t) => { const top = Math.max(a, Y(ya)), bot = Math.min(b, Y(yb) + t); if (bot > top) ctx.fillRect(X(x), top, t, bot - top); };
+    const bottom = ENG.top + Math.floor((pBot - pTop - ENG.foot - ENG.top) / ENG.gap) * ENG.gap;
+    ctx.fillStyle = P.eng;
+    for (let y = ENG.top + ENG.gap; y < bottom; y += ENG.gap) across(y, thin);
+    for (let x = ENG.left + ENG.gap; x < ENG.right; x += ENG.gap) down(x, ENG.top, bottom, thin);
+    ctx.fillStyle = P.engBold;
+    across(ENG.top, bold);
+    across(bottom, bold);
+    down(ENG.left, ENG.top, bottom, bold);
+    down(ENG.right, ENG.top, bottom, bold);
+    across(ENG.headTop, thin);
+    across(ENG.headBottom, bold);
+    for (const x of [ENG.left, ...ENG.cols, ENG.right]) down(x, ENG.headTop, ENG.headBottom, thin);
   }
 }
 
@@ -450,7 +478,7 @@ export function renderRect(ctx, note, pages, left, top, k, x0, y0, x1, y1, opts 
         ctx.drawImage(img, ox, py0, W, py1 - py0);
         ctx.restore();
       }
-    } else drawPaper(ctx, note.paper, note.pattern, ox, W, pa, pb, top, k);
+    } else drawPaper(ctx, note.paper, note.pattern, ox, W, pa, pb, top, k, offs[i], offs[i + 1]);
     if (opts.breaks && i && py0 >= a && py0 < b) { // a dashed line where one page ends and the next begins
       ctx.fillStyle = paperOf(note, p) === 'black' && paperOf(note, pages[i - 1]) === 'black' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(100, 112, 130, 0.42)';
       const dash = 8 * k, gap = 6 * k, t = Math.max(1, Math.round(k * 0.6));

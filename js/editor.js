@@ -15,7 +15,7 @@ const TILE = 512;          // CSS px: the pages are drawn in square tiles this s
 const TILE_BUDGET = 24e6;  // device px of tiles kept at most, unless the screen alone needs more (about 100 MB)
 const MIN_ZOOM = 0.5, MAX_ZOOM = 4; // against the page filling the width of the screen
 const SNAP = 0.06;         // a zoom this close to 1 becomes exactly 1
-const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted' };
+const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted', grid: 'Grid', engineering: 'Engineering' };
 const blankPage = (noteId) => ({ id: uid(), noteId, strokes: [] });
 const union = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 const clamp = (v, a, b) => Math.min(Math.max(v, a), Math.max(a, b));

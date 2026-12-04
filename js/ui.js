@@ -157,7 +157,7 @@ export function toast(msg) {
 /** Page colour + page style picker. state: { paper, pattern }; onChange(state) on every change. */
 export function paperPicker(state, onChange) {
   const colours = [['white', 'White'], ['black', 'Black']];
-  const styles = [['blank', 'Blank'], ['lined', 'Lined'], ['dotted', 'Dotted']];
+  const styles = [['blank', 'Blank'], ['lined', 'Lined'], ['dotted', 'Dotted'], ['grid', 'Grid'], ['engineering', 'Engineering']];
   const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Page colour' });
   const tiles = h('div', { class: 'paper-tiles', role: 'radiogroup', 'aria-label': 'Page style' });
   const sync = () => {
