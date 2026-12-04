@@ -383,17 +383,20 @@ export function offsets(pages) {
   return o;
 }
 
-/** Paper for canvas rows a..b (px). Canvas row 0 is note height y0; lines and dots run on across pages. */
-function drawPaper(ctx, paper, pattern, w, a, b, y0, k) {
+/**
+ * Paper for canvas rows a..b (px). Canvas row 0 is note height y0, and the page spans canvas columns ox..ox + w;
+ * lines and dots run on across pages.
+ */
+function drawPaper(ctx, paper, pattern, ox, w, a, b, y0, k) {
   const P = PAPER[paper] || PAPER.white, u0 = y0 + a / k, u1 = y0 + b / k;
   ctx.fillStyle = P.bg;
-  ctx.fillRect(0, a, w, b - a);
+  ctx.fillRect(ox, a, w, b - a);
   if (pattern === 'lined') {
     ctx.fillStyle = P.line;
     const lw = Math.max(1, Math.round(k * 0.9));
     for (let y = LINE_TOP + Math.max(0, Math.ceil((u0 - LINE_TOP) / LINE_GAP)) * LINE_GAP; y < u1; y += LINE_GAP) {
       const py = Math.round((y - y0) * k);
-      if (py >= a && py < b) ctx.fillRect(0, py, w, Math.min(lw, b - py));
+      if (py >= a && py < b) ctx.fillRect(ox, py, w, Math.min(lw, b - py));
     }
   } else if (pattern === 'dotted') {
     ctx.fillStyle = P.dot;
@@ -402,7 +405,7 @@ function drawPaper(ctx, paper, pattern, w, a, b, y0, k) {
     for (let y = Math.max(1, Math.ceil(u0 / DOT_GAP)) * DOT_GAP; y < u1; y += DOT_GAP) {
       const py = Math.round((y - y0) * k);
       for (let x = DOT_GAP; x < PAGE_W; x += DOT_GAP) {
-        const px = Math.round(x * k);
+        const px = Math.round(ox + x * k);
         ctx.moveTo(px + r, py);
         ctx.arc(px, py, r, 0, Math.PI * 2);
       }
@@ -412,21 +415,22 @@ function drawPaper(ctx, paper, pattern, w, a, b, y0, k) {
 }
 
 /**
- * Paint note heights y0..y1 (units) into a canvas w device px wide whose row 0 is note height `top`:
- * each page's paper or imported page image, then the highlighter (beneath), then all other ink.
+ * Paint the part x0..x1, y0..y1 (units) of the note into a canvas whose pixel (0, 0) is note point (left, top), at
+ * k device px per unit: each page's paper or imported page image, then the highlighter (beneath), then all other ink.
  * Strokes may run past their own page, so every page's strokes are checked.
  * opts: offs (offsets(pages)), bgs (Map page id -> image), skip (Set of strokes to leave out), breaks (mark page breaks).
  */
-export function renderRegion(ctx, note, pages, top, y0, y1, w, opts = {}) {
-  const k = w / PAGE_W, offs = opts.offs || offsets(pages);
+export function renderRect(ctx, note, pages, left, top, k, x0, y0, x1, y1, opts = {}) {
+  const offs = opts.offs || offsets(pages), ox = -left * k, W = PAGE_W * k; // the page's left edge and width, canvas px
   const a = Math.max(0, Math.floor((y0 - top) * k)), b = Math.ceil((y1 - top) * k);
-  if (b <= a) return;
+  const c = Math.max(0, Math.floor((x0 - left) * k)), d = Math.ceil((x1 - left) * k);
+  if (b <= a || d <= c) return;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
   ctx.globalCompositeOperation = 'source-over';
   ctx.beginPath();
-  ctx.rect(0, a, w, b - a);
+  ctx.rect(c, a, d - c, b - a);
   ctx.clip();
   for (let i = 0; i < pages.length; i++) {
     const p = pages[i];
@@ -436,21 +440,21 @@ export function renderRegion(ctx, note, pages, top, y0, y1, w, opts = {}) {
     if (pb <= pa) continue;
     if (p.bg) {
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, pa, w, pb - pa);
+      ctx.fillRect(ox, pa, W, pb - pa);
       const img = opts.bgs && opts.bgs.get(p.id);
       if (img) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(0, pa, w, pb - pa);
+        ctx.rect(c, pa, d - c, pb - pa);
         ctx.clip();
-        ctx.drawImage(img, 0, py0, w, py1 - py0);
+        ctx.drawImage(img, ox, py0, W, py1 - py0);
         ctx.restore();
       }
-    } else drawPaper(ctx, note.paper, note.pattern, w, pa, pb, top, k);
+    } else drawPaper(ctx, note.paper, note.pattern, ox, W, pa, pb, top, k);
     if (opts.breaks && i && py0 >= a && py0 < b) { // a dashed line where one page ends and the next begins
       ctx.fillStyle = paperOf(note, p) === 'black' && paperOf(note, pages[i - 1]) === 'black' ? 'rgba(255, 255, 255, 0.2)' : 'rgba(100, 112, 130, 0.42)';
       const dash = 8 * k, gap = 6 * k, t = Math.max(1, Math.round(k * 0.6));
-      for (let x = gap / 2; x < w; x += dash + gap) ctx.fillRect(Math.round(x), py0, Math.round(dash), t);
+      for (let x = gap / 2; x < W; x += dash + gap) if (ox + x + dash > c && ox + x < d) ctx.fillRect(Math.round(ox + x), py0, Math.round(dash), t);
     }
   }
   for (const under of [true, false]) {
@@ -459,13 +463,18 @@ export function renderRegion(ctx, note, pages, top, y0, y1, w, opts = {}) {
       for (const s of pages[i].strokes) {
         if (!isInk(s.tool) || !!TOOLS[s.tool].under !== under || (opts.skip && opts.skip.has(s))) continue;
         const bb = bbox(s);
-        if (bb[3] + o <= y0 || bb[1] + o >= y1) continue;
-        ctx.setTransform(k, 0, 0, k, 0, (o - top) * k);
+        if (bb[3] + o <= y0 || bb[1] + o >= y1 || bb[2] <= x0 || bb[0] >= x1) continue;
+        ctx.setTransform(k, 0, 0, k, ox, (o - top) * k);
         drawStroke(ctx, s, paper, k);
       }
     }
   }
   ctx.restore();
+}
+
+/** Paint note heights y0..y1, the full width of the page, into a canvas w device px wide whose row 0 is note height top. */
+export function renderRegion(ctx, note, pages, top, y0, y1, w, opts = {}) {
+  renderRect(ctx, note, pages, 0, top, w / PAGE_W, 0, y0, PAGE_W, y1, opts);
 }
 
 // ---------------- geometry for the eraser and the lasso ----------------

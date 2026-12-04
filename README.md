@@ -13,9 +13,17 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 
 ## Using it
 - **Apple Pencil writes, fingers scroll.** A mouse or trackpad also writes.
+- **Zoom:** pinch with two fingers, from 50% to 400%. The page stays put under your fingers, and the writing is
+  redrawn sharp at the new size when you let go. Pinching back close to 100% snaps to exactly 100% (the page fills
+  the width of the screen). Zoomed in, one finger moves the page in any direction; a move that starts clearly up
+  or down stays up or down. Each note keeps its own zoom and place. Pen sizes are sizes on the page, so a pen
+  looks thicker when zoomed in. Imported PDF pages are stored as images (about 235 dpi), so slides get a little
+  soft when zoomed well in; your own writing stays sharp.
 - **Rest your hand on the screen while you write.** A touch counts as your hand, and does nothing (no scrolling,
-  no buttons, no moving the toolbar), if it lands while the Pencil is down or within half a second of it
-  lifting, if it's bigger than a fingertip, or if the Pencil comes down while it's still there.
+  no zooming, no buttons, no moving the toolbar), if it lands while the Pencil is down or within half a second of
+  it lifting, if it's bigger than a fingertip, or if the Pencil comes down while it's still there (if the hand
+  had started a zoom as it came down, the zoom is undone). A finger that stays still for about half a second, like
+  a thumb holding the iPad at the edge, doesn't count towards scrolling or zooming until it moves.
   Safari's own press-and-hold gestures are switched off on the pages, so a resting hand can't end a stroke early.
 - **Toolbar:** drag it by its grip (or any empty spot). Push it against a wall to dock it:
   left/right walls make it vertical, top/bottom make it horizontal. Drop it mid-screen to float.
@@ -53,8 +61,8 @@ again. The first open downloads the update in the background; the next open runs
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
 | `js/library.js` | Home screen folders and the notes inside a folder |
-| `js/editor.js` | Note pages, Pencil input, eraser, lasso, undo/redo, saving |
-| `js/fingers.js` | Finger scrolling, two/three-finger taps, and ignoring the hand you write with |
+| `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, zoom, undo/redo, saving |
+| `js/fingers.js` | Finger scrolling, pinch to zoom, two/three-finger taps, and ignoring the hand you write with |
 | `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
 | `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper |
 | `js/db.js` | On-device storage (IndexedDB), including imported PDF pages |

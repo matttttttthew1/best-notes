@@ -1,19 +1,26 @@
-// editor.js: a note. Seamless pages, Apple Pencil input, eraser, lasso, gestures, undo/redo and saving.
-// The Apple Pencil (or a mouse) writes and one finger scrolls. A two-finger tap undoes, a three-finger tap redoes.
-// Pages sit edge to edge, so writing carries on across a page break. Each stroke is stored on the page where it
-// starts, in that page's units, and drawn wherever it reaches. Only pages near the screen keep a canvas, so long
-// notes stay fast and within the iPad's canvas memory limit.
+// editor.js: a note. Seamless pages, Apple Pencil input, eraser, lasso, gestures, zoom, undo/redo and saving.
+// The Apple Pencil (or a mouse) writes and a finger moves the pages. Two fingers pinch to zoom; a two-finger tap
+// undoes, a three-finger tap redoes. Pages sit edge to edge, so writing carries on across a page break. Each stroke
+// is stored on the page where it starts, in that page's units, and drawn wherever it reaches. The pages are drawn
+// in tiles at the size they are shown, and only the tiles near the screen are kept, so ink stays sharp when zoomed
+// in and long notes stay fast and within the iPad's canvas memory limit.
 import { h, iconEl, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid } from './db.js';
-import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
+import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
 import { Fingers } from './fingers.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
+const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
+const TILE_BUDGET = 24e6;  // device px of tiles kept at most, unless the screen alone needs more (about 100 MB)
+const MIN_ZOOM = 0.5, MAX_ZOOM = 4; // against the page filling the width of the screen
+const SNAP = 0.06;         // a zoom this close to 1 becomes exactly 1
 const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted' };
 const blankPage = (noteId) => ({ id: uid(), noteId, strokes: [] });
 const union = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
 const clamp = (v, a, b) => Math.min(Math.max(v, a), Math.max(a, b));
+
+const inRange = (t, R) => t.c >= R[0] && t.c <= R[2] && t.r >= R[1] && t.r <= R[3];
 
 /** Index of the page at note height y (pages above the first or past the last count as the first or last). */
 function pageAt(offs, y) {
@@ -34,24 +41,26 @@ export async function editorScreen(id, nav) {
  * on screen, then baked into the pages when the pen lifts. It scrolls with the pages.
  */
 class LiveLayer {
-  constructor(ed) { this.ed = ed; this.c = h('canvas', { class: 'live' }); this.ctx = this.c.getContext('2d'); this.box = null; this.top = 0; }
+  constructor(ed) { this.ed = ed; this.c = h('canvas', { class: 'live' }); this.ctx = this.c.getContext('2d'); this.box = null; this.left = this.top = 0; }
   begin(paper, under) {
-    const ed = this.ed, vh = ed.scroller.clientHeight, m = Math.round(vh * 0.2);
-    const top = Math.max(0, Math.floor(ed.scroller.scrollTop - ed.pagesEl.offsetTop - m)), tall = vh + 2 * m;
-    const w = Math.round(ed.cssW * DPR), hh = Math.round(tall * DPR);
+    const ed = this.ed, s = ed.scroller, vw = s.clientWidth, vh = s.clientHeight, mx = Math.round(vw * 0.2), my = Math.round(vh * 0.2);
+    const vx = s.scrollLeft - ed.pagesEl.offsetLeft, vy = s.scrollTop - ed.pagesEl.offsetTop;
+    const left = clamp(Math.floor(vx - mx), 0, ed.cssW - 1), top = clamp(Math.floor(vy - my), 0, ed.cssH - 1);
+    const wide = Math.max(1, Math.min(ed.cssW, Math.ceil(vx + vw + mx)) - left), tall = Math.max(1, Math.min(ed.cssH, Math.ceil(vy + vh + my)) - top);
+    const w = Math.round(wide * DPR), hh = Math.round(tall * DPR);
     if (this.c.width !== w || this.c.height !== hh) { this.c.width = w; this.c.height = hh; this.box = null; } else this.clear();
+    this.left = left;
     this.top = top;
-    this.c.style.top = top + 'px';
-    this.c.style.height = tall + 'px';
+    this.c.style.cssText = `left:${left}px;top:${top}px;width:${wide}px;height:${tall}px`;
     // The highlighter shows beneath the ink while you draw it, as it will once it is on the page.
     this.c.style.mixBlendMode = under ? (paper === 'black' ? 'screen' : 'multiply') : '';
     if (this.c.parentNode !== ed.pagesEl) ed.pagesEl.append(this.c);
   }
   /** Scale the context to note units; returns device px per unit. */
-  units() { const kd = this.ed.k * DPR; this.ctx.setTransform(kd, 0, 0, kd, 0, -this.top * DPR); return kd; }
+  units() { const kd = this.ed.k * DPR; this.ctx.setTransform(kd, 0, 0, kd, -this.left * DPR, -this.top * DPR); return kd; }
   mark(b, kd) {
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.box = b && [Math.floor(b[0] * kd) - 4, Math.floor(b[1] * kd - this.top * DPR) - 4, Math.ceil((b[2] - b[0]) * kd) + 8, Math.ceil((b[3] - b[1]) * kd) + 8];
+    this.box = b && [Math.floor(b[0] * kd - this.left * DPR) - 4, Math.floor(b[1] * kd - this.top * DPR) - 4, Math.ceil((b[2] - b[0]) * kd) + 8, Math.ceil((b[3] - b[1]) * kd) + 8];
   }
   draw(b, paper, extra) {
     this.clear();
@@ -81,6 +90,8 @@ class LiveLayer {
     this.ctx.clearRect(this.box[0], this.box[1], this.box[2], this.box[3]);
     this.box = null;
   }
+  /** Let go of the canvas (the pages changed size; begin() makes it afresh). Left as it was, it could stick out past the pages. */
+  reset() { this.c.width = this.c.height = 0; this.c.style.cssText = 'width:0;height:0'; this.box = null; }
   destroy() { this.c.width = this.c.height = 0; this.c.remove(); }
 }
 
@@ -89,7 +100,9 @@ class Editor {
     this.note = note; this.folder = folder; this.nav = nav; this.pages = pages;
     this.views = []; this.undoStack = []; this.redoStack = [];
     this.toSave = new Set(); this.active = null; this.sel = null;
-    this.saveTimer = 0; this.cssW = 0; this.k = 0; this.bands = new Map(); this.raf = 0;
+    this.saveTimer = 0; this.cssW = 0; this.cssH = 0; this.boardW = 0; this.k = 0; this.bands = new Map(); this.raf = 0;
+    this.tiles = new Map(); this.tilePx = 0; this.tileRaf = 0; this.view = null; this.spot = null; this.layoutW = 0; this.pinch = null; this.snap = null;
+    this.zoom = clamp(+note.zoom || 1, MIN_ZOOM, MAX_ZOOM);
     this.bgs = new Map(); this.bgWant = new Set(); this.thumbBgs = new Map(); this.thumbReady = true;
     if (note.scrollY == null) note.scrollY = note.scrollPage ? note.scrollPage * PAGE_H : -1e9;
     this.trimPages();
@@ -136,7 +149,8 @@ class Editor {
       h('div', { class: 'bar-mid' }, this.title),
       h('div', { class: 'bar-side end' }, this.undoBtn, this.redoBtn, this.fmtBtn));
     this.pagesEl = h('div', { class: 'pages' });
-    this.scroller = h('div', { class: 'scroller' }, this.pagesEl);
+    this.board = h('div', { class: 'board' }, this.pagesEl); // as wide as the screen, or the zoomed-in pages and a margin
+    this.scroller = h('div', { class: 'scroller' }, this.board);
     this.boundsEl = h('div', { class: 'tb-bounds', 'aria-hidden': 'true' });
     this.ring = h('div', { class: 'eraser-ring', 'aria-hidden': 'true' });
     this.hud = h('div', { class: 'hud', role: 'status' });
@@ -153,13 +167,15 @@ class Editor {
     s.addEventListener('pointermove', this.onMove);
     s.addEventListener('pointerup', this.onUp);
     s.addEventListener('pointercancel', this.onUp);
-    // fingers scroll and tap (two: undo, three: redo); a hand resting on the screen does nothing
+    s.addEventListener('scroll', this.onScroll, { passive: true });
+    // fingers move the pages, pinch to zoom and tap (two: undo, three: redo); a hand resting on the screen does nothing
     this.fingers = new Fingers(this.el, s, {
       onTap: (n) => (n === 2 ? this.undo(true) : this.redo(true)),
       onPen: () => this.toolbar.cancelDrag(),
+      onZoom: this.onZoom,
     });
     s.addEventListener('contextmenu', (e) => e.preventDefault());
-    this.io = new IntersectionObserver(this.onIntersect, { root: s, rootMargin: '120% 0px' });
+    this.io = new IntersectionObserver(this.onIntersect, { root: s, rootMargin: '120% 0px' }); // loads imported pages' images
     this.ro = new ResizeObserver(() => this.relayout());
     window.addEventListener('keydown', this.onKey);
     document.addEventListener('visibilitychange', this.onHide);
@@ -169,20 +185,23 @@ class Editor {
 
   /** Called once the screen is in the document. */
   mounted() {
-    this.layout();
-    this.scroller.scrollTop = Math.max(0, this.note.scrollY * this.k + this.pagesEl.offsetTop);
-    this.ro.observe(this.scroller);
+    const s = this.scroller, n = this.note;
+    this.layout(false);
+    s.scrollLeft = (n.scrollX || 0) * this.k + this.pagesEl.offsetLeft;
+    s.scrollTop = Math.max(0, n.scrollY * this.k + this.pagesEl.offsetTop);
+    this.updateTiles();
+    this.ro.observe(s);
     this.toolbar.place(false);
   }
 
   // ---- pages & layout ----
   addView(page) {
     const el = h('div', { class: page.bg ? 'page pdf' : 'page' });
-    const v = { page, el, canvas: null, ctx: null, visible: false, dirty: true, i: this.views.length };
+    const v = { page, el, visible: false, i: this.views.length };
     el.view = v;
     this.views.push(v);
-    this.pagesEl.append(el);
-    this.io.observe(el);
+    this.pagesEl.insertBefore(el, this.views[v.i - 1] ? this.views[v.i - 1].el.nextSibling : this.pagesEl.firstChild);
+    if (page.bg) this.io.observe(el);
     return v;
   }
   appendPage() {
@@ -190,83 +209,157 @@ class Editor {
     this.pages.push(p);
     this.note.pageIds.push(p.id);
     this.offs = offsets(this.pages);
-    const v = this.addView(p);
+    const v = this.addView(p), oldH = this.cssH;
     this.sizeViews(v.i);
+    for (const t of [...this.tiles.values()]) if (t.y + t.h >= oldH && t.h < TILE) this.dropTile(t); // the bottom row grows
     this.toSave.add(p);
     this.saveSoon();
   }
   /** Keep a blank page below everything written (bottom: lowest point of the latest change, note units). */
-  grow(bottom) { while (this.offs[this.offs.length - 2] < bottom) this.appendPage(); }
+  grow(bottom) {
+    if (this.offs[this.offs.length - 2] >= bottom) return;
+    while (this.offs[this.offs.length - 2] < bottom) this.appendPage();
+    this.updateTiles();
+  }
 
-  layout() {
-    const vw = this.scroller.clientWidth;
+  /** Size the pages for the width of the screen and the zoom. keep: keep the same spot in view. */
+  layout(keep = true) {
+    const s = this.scroller, vw = s.clientWidth;
     if (!vw) return;
-    const w = Math.floor(Math.min(vw - (vw < 640 ? 20 : 48), 1000));
-    if (w === this.cssW) return;
-    const y = this.k ? (this.scroller.scrollTop - this.pagesEl.offsetTop) / this.k : null; // keep the same spot in view
+    const gap = vw < 640 ? 20 : 48, fit = Math.floor(Math.min(vw - gap, 1000)), w = Math.round(fit * this.zoom);
+    const boardW = Math.max(vw, w + gap), spot = keep && this.k ? this.spot : null;
+    this.layoutW = vw;
+    if (w === this.cssW && boardW === this.boardW) return;
     this.cssW = w;
+    this.boardW = boardW;
     this.k = w / PAGE_W;
+    this.board.style.width = boardW + 'px';
     this.pagesEl.style.width = w + 'px';
     this.sizeViews(0);
-    for (const v of this.views) { v.dirty = true; if (v.canvas) this.paint(v); }
-    if (y != null) this.scroller.scrollTop = y * this.k + this.pagesEl.offsetTop;
+    this.dropTiles();
+    this.live.reset();
+    if (spot) {
+      s.scrollLeft = spot[0] * this.k + this.pagesEl.offsetLeft - vw / 2;
+      s.scrollTop = spot[1] * this.k + this.pagesEl.offsetTop;
+    }
     if (this.sel) this.renderSel();
   }
   sizeViews(from) {
     const k = this.k, o = this.offs;
     if (!k) return;
     for (let i = from; i < this.views.length; i++) this.views[i].el.style.height = Math.round(o[i + 1] * k) - Math.round(o[i] * k) + 'px';
+    this.cssH = Math.round(o[o.length - 1] * k);
   }
   relayout = () => {
     cancelAnimationFrame(this.rl);
-    this.rl = requestAnimationFrame(() => { this.layout(); this.toolbar.place(false); });
+    this.rl = requestAnimationFrame(() => {
+      if (this.pinch) return;
+      this.layout();
+      this.updateTiles();
+      this.toolbar.place(false);
+    });
   };
+  onScroll = () => this.updateTiles();
   onIntersect = (entries) => {
     for (const en of entries) {
       const v = en.target.view;
       if (!v) continue;
       v.visible = en.isIntersecting;
-      if (v.visible) { if (v.dirty || !v.canvas) this.paint(v); } else this.release(v);
+      if (v.visible) this.wantBg(v);
+      else this.dropBg(v.page);
     }
   };
-  /** Paint a page's canvas: all of it, or only the band of note heights that changed. */
-  paint(v, band) {
-    if (!this.cssW) return;
-    const top = this.offs[v.i], bot = this.offs[v.i + 1];
-    const w = Math.round(this.cssW * DPR), hh = Math.round((Math.round(bot * this.k) - Math.round(top * this.k)) * DPR);
-    if (!v.canvas) {
-      v.canvas = h('canvas', { class: 'ink' });
-      v.el.prepend(v.canvas);
-      v.ctx = v.canvas.getContext('2d');
-      v.dirty = true;
+
+  // ---- tiles ----
+  // A tile covers TILE x TILE CSS px of the pages (less at the right and bottom edges) at the current zoom.
+  // Tiles on screen are drawn at once, those near it a few at a time, and those far away let go.
+  /** Columns and rows of the tiles within mx, my CSS px of the view v, as [c0, r0, c1, r1]. */
+  tileRange(v, mx, my) {
+    return [Math.max(0, Math.floor((v.x - mx) / TILE)), Math.max(0, Math.floor((v.y - my) / TILE)),
+      Math.min(Math.ceil(this.cssW / TILE), Math.ceil((v.x + v.w + mx) / TILE)) - 1, Math.min(Math.ceil(this.cssH / TILE), Math.ceil((v.y + v.h + my) / TILE)) - 1];
+  }
+  updateTiles() {
+    if (!this.cssW || this.pinch || this.dead) return;
+    const s = this.scroller, v = this.view = { x: s.scrollLeft - this.pagesEl.offsetLeft, y: s.scrollTop - this.pagesEl.offsetTop, w: s.clientWidth, h: s.clientHeight };
+    // The note point at the top centre of the view, kept in view when the screen turns. (Not while the screen is
+    // changing size: the browser may already have moved the pages to fit the new size.)
+    if (v.w === this.layoutW) this.spot = [(v.x + v.w / 2) / this.k, v.y / this.k];
+    const keep = this.tileRange(v, 384, v.h), see = this.tileRange(v, 0, 0);
+    for (const t of [...this.tiles.values()]) if (!inRange(t, keep)) this.dropTile(t);
+    for (let r = see[1]; r <= see[3]; r++) {
+      for (let c = see[0]; c <= see[2]; c++) if (!this.tiles.has(r * 64 + c)) { this.makeRoom(see); this.addTile(c, r); }
     }
-    if (v.canvas.width !== w || v.canvas.height !== hh) { v.canvas.width = w; v.canvas.height = hh; v.dirty = true; }
-    if (v.page.bg) this.wantBg(v);
-    const all = v.dirty || !band;
-    renderRegion(v.ctx, this.note, this.pages, top, all ? top : Math.max(top, band[0]), all ? bot : Math.min(bot, band[1]), w,
+    if (!this.tileRaf) this.tileRaf = requestAnimationFrame(this.fillNear);
+  }
+  /** Draw the tiles near the screen, nearest first, a few milliseconds' worth each frame. */
+  fillNear = () => {
+    this.tileRaf = 0;
+    const v = this.view;
+    if (!v || !this.cssW || this.pinch || this.dead) return;
+    const near = this.tileRange(v, 128, v.h * 0.6), want = [];
+    for (let r = near[1]; r <= near[3]; r++) {
+      for (let c = near[0]; c <= near[2]; c++) if (!this.tiles.has(r * 64 + c)) want.push([c, r, this.distance(c * TILE, r * TILE, TILE, TILE)]);
+    }
+    want.sort((a, b) => a[2] - b[2]);
+    const t0 = performance.now();
+    for (const [c, r] of want) {
+      if (!this.makeRoom(near)) return;
+      this.addTile(c, r);
+      if (performance.now() - t0 > 6) { this.tileRaf = requestAnimationFrame(this.fillNear); return; }
+    }
+  };
+  /** CSS px from the view to the box x, y, w, h (0: on screen). */
+  distance(x, y, w, h) {
+    const v = this.view;
+    return Math.max(0, v.x - x - w, x - v.x - v.w) + Math.max(0, v.y - y - h, y - v.y - v.h);
+  }
+  /** Let go of the farthest tiles outside `range` until another tile fits in the budget. False if none can go. */
+  makeRoom(range) {
+    while (this.tilePx + TILE * TILE * DPR * DPR > TILE_BUDGET) {
+      let far = null, fd = 0;
+      for (const t of this.tiles.values()) {
+        const d = inRange(t, range) ? 0 : this.distance(t.x, t.y, t.w, t.h);
+        if (d > fd) { far = t; fd = d; }
+      }
+      if (!far) return false;
+      this.dropTile(far);
+    }
+    return true;
+  }
+  addTile(c, r) {
+    const x = c * TILE, y = r * TILE, w = Math.min(TILE, this.cssW - x), hh = Math.min(TILE, this.cssH - y);
+    const canvas = h('canvas', { class: 'tile' }), t = { id: r * 64 + c, c, r, x, y, w, h: hh, canvas, ctx: null };
+    canvas.width = Math.round(w * DPR);
+    canvas.height = Math.round(hh * DPR);
+    canvas.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${hh}px`;
+    t.ctx = canvas.getContext('2d');
+    this.tiles.set(t.id, t);
+    this.tilePx += canvas.width * canvas.height;
+    this.paintTile(t);
+    this.pagesEl.append(canvas);
+    return t;
+  }
+  /** Draw a tile: all of it, or the part b (note units) that changed. */
+  paintTile(t, b) {
+    const k = this.k, x0 = t.x / k, y0 = t.y / k;
+    renderRect(t.ctx, this.note, this.pages, x0, y0, k * DPR, b ? b[0] : x0, b ? b[1] : y0, b ? b[2] : x0 + t.w / k, b ? b[3] : y0 + t.h / k,
       { offs: this.offs, bgs: this.bgs, skip: this.sel && this.sel.set, breaks: true });
-    v.dirty = false;
   }
-  release(v) {
-    if (v.canvas) {
-      v.canvas.width = v.canvas.height = 0; // frees the memory right away on iPad
-      v.canvas.remove();
-      v.canvas = v.ctx = null;
-    }
-    v.dirty = true;
-    this.bands.delete(v);
-    const img = this.bgs.get(v.page.id);
-    if (img) { if (img.close) img.close(); this.bgs.delete(v.page.id); }
+  dropTile(t) {
+    this.tilePx -= t.canvas.width * t.canvas.height;
+    t.canvas.width = t.canvas.height = 0; // frees the memory right away on iPad
+    t.canvas.remove();
+    this.tiles.delete(t.id);
+    this.bands.delete(t);
   }
+  dropTiles() { for (const t of [...this.tiles.values()]) this.dropTile(t); }
   /** Repaint wherever a change (box in note units) shows, on the next frame. */
   repaint(box) {
     if (!box) return;
-    const y0 = box[1] - 2, y1 = box[3] + 2;
-    for (const v of this.views) {
-      if (y1 <= this.offs[v.i] || y0 >= this.offs[v.i + 1]) continue;
-      if (!v.canvas) { v.dirty = true; continue; }
-      const b = this.bands.get(v);
-      this.bands.set(v, b ? [Math.min(b[0], y0), Math.max(b[1], y1)] : [y0, y1]);
+    const b = [box[0] - 2, box[1] - 2, box[2] + 2, box[3] + 2], k = this.k;
+    for (const t of this.tiles.values()) {
+      if (b[2] * k <= t.x || b[0] * k >= t.x + t.w || b[3] * k <= t.y || b[1] * k >= t.y + t.h) continue;
+      this.bands.set(t, union(this.bands.get(t), b));
     }
     if (!this.raf) this.raf = requestAnimationFrame(this.flushPaint);
   }
@@ -274,23 +367,26 @@ class Editor {
     this.raf = 0;
     const bands = this.bands;
     this.bands = new Map();
-    for (const [v, band] of bands) if (v.canvas) this.paint(v, band);
+    for (const [t, b] of bands) if (this.tiles.get(t.id) === t) this.paintTile(t, b);
   };
-  repaintAll() { for (const v of this.views) { v.dirty = true; if (v.canvas) this.paint(v); } }
+  repaintAll() { this.dropTiles(); this.updateTiles(); }
 
   // imported PDF pages
   wantBg(v) {
     const p = v.page;
-    if (this.bgs.has(p.id) || this.bgWant.has(p.id)) return;
+    if (!p.bg || this.bgs.has(p.id) || this.bgWant.has(p.id)) return;
     this.bgWant.add(p.id);
     store.bitmap(p.bg).then((img) => {
       this.bgWant.delete(p.id);
       if (!img) return;
-      if (this.dead || !v.canvas) { if (img.close) img.close(); return; }
+      if (this.dead || !v.visible) { if (img.close) img.close(); return; }
       this.bgs.set(p.id, img);
-      v.dirty = true;
-      this.paint(v);
+      this.repaint([0, this.offs[v.i], PAGE_W, this.offs[v.i + 1]]);
     }).catch((err) => { this.bgWant.delete(p.id); console.error(err); });
+  }
+  dropBg(p) {
+    const img = this.bgs.get(p.id);
+    if (img) { if (img.close) img.close(); this.bgs.delete(p.id); }
   }
   loadThumbBgs() {
     const want = this.pages.filter((p, i) => p.bg && this.offs[i] < PAGE_H);
@@ -308,6 +404,7 @@ class Editor {
   onDown = (e) => {
     if (e.button > 0) return;
     if (document.activeElement === this.title) this.title.blur(); // touching the page ends editing the title
+    this.settle();
     if (this.active) {
       // One thing at a time, but the Pencil coming down again means the last stroke's end never arrived:
       // keep what was drawn and start the new stroke, instead of ignoring the Pencil (and undo) from now on.
@@ -335,7 +432,8 @@ class Editor {
       this.moveRing(e);
       this.eraseTo(x, y);
     } else {
-      a.b = new StrokeBuilder(cur.tool, cur.color, cur.size, e.pointerType, cur.smooth);
+      // Smoothing irons out the hand's wobble, which is the same size on screen at any zoom.
+      a.b = new StrokeBuilder(cur.tool, cur.color, cur.size, e.pointerType, cur.smooth / this.zoom);
       a.paper = paperOf(this.note, this.pages[pageAt(this.offs, y)]);
       this.live.begin(a.paper, TOOLS[cur.tool].under);
       a.b.add(x, y, e.pointerType === 'pen' ? e.pressure : 0.5);
@@ -398,15 +496,12 @@ class Editor {
     const box = this.box(s, pi);
     if (TOOLS[s.tool].under) this.repaint(box); // the highlighter is repainted beneath the ink
     else {
-      const paper = paperOf(this.note, page);
-      for (const v of this.views) {
-        const top = this.offs[v.i];
-        if (box[3] <= top || box[1] >= this.offs[v.i + 1] || !v.canvas) continue;
-        if (v.dirty) { this.paint(v); continue; }
-        const kd = v.canvas.width / PAGE_W;
-        v.ctx.setTransform(kd, 0, 0, kd, 0, (o - top) * kd);
-        drawStroke(v.ctx, s, paper, kd);
-        v.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const paper = paperOf(this.note, page), k = this.k, kd = k * DPR; // drawn straight onto the tiles it crosses
+      for (const t of this.tiles.values()) {
+        if (box[2] * k <= t.x || box[0] * k >= t.x + t.w || box[3] * k <= t.y || box[1] * k >= t.y + t.h) continue;
+        t.ctx.setTransform(kd, 0, 0, kd, -t.x * DPR, (o * k - t.y) * DPR);
+        drawStroke(t.ctx, s, paper, kd);
+        t.ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
     }
     this.grow(box[3]);
@@ -502,11 +597,11 @@ class Editor {
     this.undoBtn.disabled = !this.undoStack.length;
     this.redoBtn.disabled = !this.redoStack.length;
   }
-  flash(msg) {
+  flash(msg, ms = 700) {
     this.hud.textContent = msg;
     this.hud.classList.add('show');
     clearTimeout(this.hudTimer);
-    this.hudTimer = setTimeout(() => this.hud.classList.remove('show'), 700);
+    this.hudTimer = setTimeout(() => this.hud.classList.remove('show'), ms);
   }
 
   onKey = (e) => {
@@ -564,7 +659,8 @@ class Editor {
     const visTop = this.bar.getBoundingClientRect().bottom - this.pagesEl.getBoundingClientRect().top + 8;
     let top = S.box[1] * k - 8 - 12 - bh;
     if (top < visTop) top = S.box[3] * k + 8 + 12;
-    const left = clamp(((S.box[0] + S.box[2]) / 2) * k - bw / 2, 4, this.cssW - bw - 4);
+    const vx = this.scroller.scrollLeft - this.pagesEl.offsetLeft; // the part of the pages on screen, when zoomed in
+    const left = clamp(((S.box[0] + S.box[2]) / 2) * k - bw / 2, Math.max(4, vx + 4), Math.min(this.cssW, vx + this.scroller.clientWidth) - bw - 4);
     bar.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
   }
   selBar() {
@@ -662,6 +758,64 @@ class Editor {
     this.selPop = popover(btn, h('div', { class: 'size-pop' }, h('div', { class: 'sp-head' }, h('strong', null, 'Thickness'), val), range), { side: 'bottom' });
   }
 
+  // ---- zoom ----
+  // While two fingers pinch, the pages are only scaled and moved with a transform, so they follow the fingers
+  // smoothly (the note point first under the fingers stays under them); when the pinch ends they are laid out and
+  // drawn afresh at the new size, and eased from where the fingers left them into place.
+  onZoom = (phase, s, cx, cy) => {
+    if (phase === 'start') { this.zoomStart(cx, cy); return; }
+    if (!this.pinch) return;
+    if (phase === 'move') this.zoomMove(s, cx, cy);
+    else if (phase === 'end') this.zoomEnd();
+    else this.zoomCancel();
+  };
+  zoomStart(cx, cy) {
+    if (this.active || !this.k) return;
+    this.settle();
+    const r = this.pagesEl.getBoundingClientRect();
+    this.pinch = { z0: this.zoom, z: this.zoom, sc: 1, k0: this.k, L: r.left, T: r.top, P: [(cx - r.left) / this.k, (cy - r.top) / this.k], cx, cy };
+    cancelAnimationFrame(this.tileRaf);
+    this.tileRaf = 0;
+    this.pagesEl.style.willChange = 'transform';
+  }
+  zoomMove(s, cx, cy) {
+    const Z = this.pinch;
+    Z.z = clamp(Z.z0 * s, MIN_ZOOM, MAX_ZOOM);
+    Z.sc = Z.z / Z.z0;
+    Z.cx = cx;
+    Z.cy = cy;
+    const tx = cx - Z.L - Z.sc * Z.P[0] * Z.k0, ty = cy - Z.T - Z.sc * Z.P[1] * Z.k0;
+    this.pagesEl.style.transform = `translate(${tx}px, ${ty}px) scale(${Z.sc})`;
+    this.flash(Math.round(Z.z * 100) + '%', 900);
+  }
+  zoomEnd() {
+    const Z = this.pinch, s = this.scroller, el = this.pagesEl;
+    this.pinch = null;
+    const z = Math.abs(Z.z - 1) < SNAP ? 1 : Z.z;
+    const q0 = Z.sc * Z.k0, fx = Z.cx - Z.P[0] * q0, fy = Z.cy - Z.P[1] * q0; // the pages on screen now: px per unit, left, top
+    el.style.transform = el.style.willChange = '';
+    this.zoom = z;
+    this.layout(false);
+    const sr = s.getBoundingClientRect();
+    s.scrollLeft = sr.left + el.offsetLeft + Z.P[0] * this.k - Z.cx;
+    s.scrollTop = sr.top + el.offsetTop + Z.P[1] * this.k - Z.cy;
+    this.updateTiles();
+    if (this.sel) this.placeBar();
+    this.flash(Math.round(z * 100) + '%');
+    const r = el.getBoundingClientRect(), dx = fx - r.left, dy = fy - r.top, q = q0 / this.k;
+    if (Math.abs(dx) + Math.abs(dy) > 1 || Math.abs(q - 1) > 0.003) {
+      this.snap = el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${q})` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    }
+  }
+  zoomCancel() {
+    this.pinch = null;
+    this.pagesEl.style.transform = this.pagesEl.style.willChange = '';
+    this.layout(); // in case the screen turned meanwhile
+    this.updateTiles();
+  }
+  /** Put the pages straight into place if they are still easing there (the Pencil needs to know where they are). */
+  settle() { if (this.snap) { this.snap.cancel(); this.snap = null; } }
+
   // ---- page format ----
   syncFormat() {
     const n = this.note;
@@ -714,7 +868,11 @@ class Editor {
     return c.toDataURL('image/jpeg', 0.82);
   }
   flush() {
-    if (this.k) this.note.scrollY = (this.scroller.scrollTop - this.pagesEl.offsetTop) / this.k;
+    if (this.k) {
+      this.note.scrollY = (this.scroller.scrollTop - this.pagesEl.offsetTop) / this.k;
+      this.note.scrollX = (this.scroller.scrollLeft - this.pagesEl.offsetLeft) / this.k;
+      this.note.zoom = this.zoom;
+    }
     delete this.note.scrollPage;
     this.save();
     store.saveNote(this.note).catch(this.fail);
@@ -725,20 +883,24 @@ class Editor {
   /** Called before the next screen is built, so its reads see these writes. */
   leave() {
     if (this.active) this.onUp({ pointerId: this.active.id, type: 'pointercancel' });
+    if (this.pinch) this.zoomCancel();
     this.flush();
   }
   destroy() {
     this.dead = true;
     cancelAnimationFrame(this.rl);
     cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.tileRaf);
     clearTimeout(this.hudTimer);
+    this.settle();
     this.io.disconnect();
     this.ro.disconnect();
     window.removeEventListener('keydown', this.onKey);
     document.removeEventListener('visibilitychange', this.onHide);
     window.removeEventListener('pagehide', this.onHide);
     if (this.selPop) this.selPop.close();
-    for (const v of this.views) this.release(v);
+    this.dropTiles();
+    for (const v of this.views) this.dropBg(v.page);
     for (const img of this.thumbBgs.values()) if (img.close) img.close();
     this.live.destroy();
     this.toolbar.destroy();

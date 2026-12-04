@@ -176,19 +176,21 @@ svg { display: block; }
 /* ---------- Note editor ---------- */
 .editor { background: var(--desk); }
 .scroller {
-  position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  position: absolute; inset: 0; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   padding: calc(env(safe-area-inset-top) + var(--bar-h) + 22px) 0 max(45vh, 240px);
   touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; /* fingers.js scrolls it */
 }
-/* Pages sit edge to edge like one long sheet; the canvas marks each page break with a dashed line. */
+/* Pages sit edge to edge like one long sheet, drawn in tiles (editor.js), with a dashed line at each page break.
+   .board is as wide as the screen, or as the zoomed-in pages and a margin, so they can be moved sideways. */
 .pages {
-  position: relative; width: 760px; margin: 0 auto; background: #FFF; border-radius: 3px; cursor: crosshair;
+  position: relative; width: 760px; margin: 0 auto; background: #FFF; border-radius: 3px; cursor: crosshair; transform-origin: 0 0;
   box-shadow: 0 0 0 1px rgba(16, 24, 40, .05), 0 2px 4px rgba(16, 24, 40, .06), 0 10px 28px rgba(16, 24, 40, .08);
 }
 .page { position: relative; height: 983px; background: #FFF; contain: strict; }
 .page:first-child { border-radius: 3px 3px 0 0; }
 .black-paper .pages, .black-paper .page:not(.pdf) { background: #141517; }
-.page canvas, .live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.tile, .live { position: absolute; left: 0; top: 0; pointer-events: none; }
+.tile { z-index: 1; }
 .live { z-index: 2; }
 
 /* Scroll indicator for finger scrolling (fingers.js), like Safari's. */
@@ -196,6 +198,7 @@ svg { display: block; }
   position: absolute; top: 0; right: 3px; z-index: 6; width: 3px; border-radius: 2px; background: rgba(110, 112, 122, .55);
   opacity: 0; transition: opacity .35s; pointer-events: none; will-change: transform;
 }
+.scroll-bar.x { top: auto; right: auto; left: 0; bottom: calc(env(safe-area-inset-bottom) + 3px); width: 36px; height: 3px; }
 .scroll-bar.show { opacity: 1; transition: opacity .08s; }
 
 /* Lasso selection: the chosen strokes on their own layer, which moves with the pen or a finger. */

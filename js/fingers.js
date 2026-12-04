@@ -1,13 +1,13 @@
-// fingers.js: what fingers do in a note. One finger scrolls the pages (with momentum, as in Safari); a quick tap
-// with two fingers undoes and with three fingers redoes.
+// fingers.js: what fingers do in a note. Fingers move the pages (sideways too, when zoomed in) with momentum, as in
+// Safari; two fingers pinch to zoom; a quick tap with two fingers undoes and with three fingers redoes.
 //
-// The pages are scrolled here, not by Safari, because Safari can't be stopped once a scroll has started: a hand
+// The pages are moved here, not by Safari, because Safari can't be stopped once a scroll has started: a hand
 // that slid a little as it came to rest would move the page under the Pencil (strokes turned into long lines)
 // and Safari would cut the Pencil's strokes short (dots). A touch is taken to be the writing hand, and does
-// nothing at all (no scrolling, no taps, no buttons, no dragging the toolbar), if
+// nothing at all (no scrolling, no zooming, no taps, no buttons, no dragging the toolbar), if
 //   - it lands while the Pencil is on the screen, or within half a second of it lifting,
 //   - its contact is bigger than a fingertip, or
-//   - the Pencil touches down while it is still there.
+//   - the Pencil touches down while it is still there (a pinch it seemed to make is undone).
 // Safari's own touch gestures are also switched off for every touch on the pages, and for the writing hand
 // anywhere: when one of them starts (a press-and-hold menu, say), Safari cancels the touches on the screen, the
 // Pencil's included, and the stroke being written stops there.
@@ -22,26 +22,38 @@ const TAP_MS = 600;       // a two- or three-finger tap is over within this time
 const TAP_MOVE = 24;      // no finger moves more than this (px; while two are down, the page waits for this much too),
 const TAP_LAND = 250;     // the fingers land within this time of each other (ms),
 const TAP_SPREAD = [0, 0, 240, 330]; // and they are this close together (px) for 2 and 3 fingers (about 4.5 and 6 cm)
+const PINCH = 0.15;       // two fingers zoom once the distance between them changes by this share (40 px at most),
+const PINCH_PX = 16;      // and by at least this many px (TAP_MOVE while they may still be tapping)
+const REST_MS = 400;      // a finger that hasn't moved for this long is resting (a thumb holding the iPad, say): it
+                          // takes no part in moving the pages or zooming until it moves again
 const DECEL = 0.998;      // share of momentum kept each millisecond (the same as iOS)
 
 const sizeOf = (e) => Math.max(e.width || 0, e.height || 0);
 const PRESSABLE = 'button, input, select, textarea, a, label';
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const div = (cls) => { const el = document.createElement('div'); el.className = cls; return el; };
 
 export class Fingers {
   /**
    * root: the editor screen (every touch on it is checked). scroller: the element that scrolls.
    * onTap(n): an n-finger tap on the pages. onPen(): the Pencil touched down (anything a finger started stops).
+   * onZoom(phase, scale, x, y): a pinch. 'start', then 'move' as the fingers move (scale: the distance between them
+   * against when the pinch started; x, y: the point midway between them, client px), then 'end', or 'cancel' when
+   * it turns out to be the writing hand.
    */
-  constructor(root, scroller, { onTap, onPen }) {
-    this.root = root; this.s = scroller; this.onTap = onTap; this.onPen = onPen;
-    this.touches = new Map(); // pointerId -> { x0, y0, y, t0, palm, page, moved }
+  constructor(root, scroller, { onTap, onPen, onZoom }) {
+    this.root = root; this.s = scroller; this.onTap = onTap; this.onPen = onPen; this.onZoom = onZoom;
+    this.touches = new Map(); // pointerId -> { x0, y0, x, y, t0, palm, page, moved, rx, ry, rt (where and when it last moved) }
     this.pens = new Map(); this.penAt = -1e9; this.penUpAt = -1e9; // pens: pointerId -> when it touched down
-    this.drive = null; // the finger the page follows: { id, y, top, samples }
+    this.drive = null; // the fingers moving the pages: { ids, cx, cy, left, top, lock, samples }
+    this.pair = null;  // exactly two fingers on the pages, which may pinch: { ids, d0 }
+    this.zoom = null;  // a pinch: { ids, d0, s, cx, cy }
+    this.zoomRaf = 0;
     this.tap = null;   // the fingers that may be tapping: { t0, ids, max, dead, at }
     this.glideId = 0; this.lastUp = { palm: false, t: -1e9 };
-    this.bar = document.createElement('div');
-    this.bar.className = 'scroll-bar';
-    root.append(this.bar);
+    this.bar = div('scroll-bar');
+    this.barX = div('scroll-bar x');
+    root.append(this.bar, this.barX);
     root.addEventListener('pointerdown', this.on, true);
     root.addEventListener('pointermove', this.on, true);
     // Ends are heard on the window, so a finger lifted anywhere is never still "down" here.
@@ -80,13 +92,15 @@ export class Fingers {
 
   /** Every touch on the screen has just landed, so any touch or Pencil still on record lost its "up": drop it. */
   forget(now) {
+    let gone = false;
     for (const [id, t] of this.touches) {
       if (now - t.t0 < 50) continue;
       this.touches.delete(id);
-      if (this.drive && this.drive.id === id) this.drive = null;
+      gone = true;
       if (this.tap && this.tap.ids.delete(id)) this.tap.dead = true;
     }
     for (const [id, t0] of this.pens) if (now - t0 >= 50) this.pens.delete(id);
+    if (gone) { this.drive = null; this.regroup(); }
   }
 
   pen(e, now) {
@@ -96,6 +110,8 @@ export class Fingers {
       this.penAt = now;
       this.stopGlide();
       this.drive = null;
+      if (this.zoom) this.endZoom(true); // the "pinch" was the hand coming to rest to write: undo it
+      this.pair = null;
       for (const t of this.touches.values()) t.palm = true; // whatever is already touching is the hand
       if (this.tap) this.tap.dead = true;
       if (this.onPen) this.onPen();
@@ -111,11 +127,13 @@ export class Fingers {
     this.stopGlide(); // a finger landing stops a glide, as in Safari
     const palm = this.penDown || now - this.penUpAt < AFTER_PEN || sizeOf(e) > PALM_SIZE;
     const page = this.s.contains(e.target) && !e.target.closest('.sel, .sel-bar');
-    this.touches.set(e.pointerId, { x0: e.clientX, y0: e.clientY, y: e.clientY, t0: now, palm, page, moved: false });
+    const x = e.clientX, y = e.clientY;
+    this.touches.set(e.pointerId, { x0: x, y0: y, x, y, t0: now, palm, page, moved: false, rx: x, ry: y, rt: now });
     if (palm) e.stopPropagation(); // nothing else sees it: no toolbar drag, no selection move
     if (!page) return;
     let tp = this.tap;
     if (palm) { if (tp) tp.dead = true; return; } // a hand coming down during a tap: not a tap
+    this.regroup();
     // A hand already resting doesn't stop a tap; neither do fingers left from an old one.
     if (!tp || now - tp.t0 > TAP_MS) tp = this.tap = { t0: now, ids: new Set(), max: 0, dead: false, at: [] };
     tp.ids.add(e.pointerId);
@@ -127,26 +145,45 @@ export class Fingers {
   move(e, now) {
     const t = this.touches.get(e.pointerId);
     if (!t) return;
+    t.x = e.clientX;
     t.y = e.clientY;
     if (!t.palm && sizeOf(e) > PALM_SIZE) { // a hand coming to rest can start small
       t.palm = true;
-      if (this.drive && this.drive.id === e.pointerId) this.drive = null;
+      if (t.page) this.regroup();
     }
-    const dx = e.clientX - t.x0, dy = e.clientY - t.y0;
+    if (Math.hypot(t.x - t.rx, t.y - t.ry) > SLOP) { // moving, not resting
+      const woke = now - t.rt > REST_MS;
+      t.rx = t.x;
+      t.ry = t.y;
+      t.rt = now;
+      if (woke && !t.palm && t.page) this.regroup();
+    }
+    const dx = t.x - t.x0, dy = t.y - t.y0;
     if (Math.hypot(dx, dy) > TAP_MOVE) t.moved = true;
     const tp = this.tap, inTap = !!(tp && tp.ids.has(e.pointerId));
     if (inTap && (t.palm || t.moved)) tp.dead = true;
     if (t.palm || !t.page) return;
+    const tapping = inTap && !tp.dead && tp.ids.size > 1;
+    // Pinching is worked out once a frame, when every finger has reported where it is: one finger's move alone would
+    // put the point between them in the wrong place.
+    if ((this.pair || this.zoom) && !this.zoomRaf) this.zoomRaf = requestAnimationFrame(this.zoomFrame);
+    if (this.zoom) return;
     let d = this.drive;
     if (!d) { // the first finger to move far enough takes the page with it
-      const slop = inTap && !tp.dead && tp.ids.size > 1 ? TAP_MOVE : SLOP;
+      const slop = tapping ? TAP_MOVE : SLOP;
       if (Math.abs(dx) < slop && Math.abs(dy) < slop) return;
-      d = this.drive = { id: e.pointerId, y: e.clientY, top: this.s.scrollTop, samples: [] };
+      t.rx = t.x; t.ry = t.y; t.rt = now; // it is moving, so not resting
+      d = this.drive = this.anchor(this.pageFingers(), null);
+      // A move clearly up or down (or sideways) stays that way until the fingers lift, as in Safari.
+      const sideways = this.s.scrollWidth > this.s.clientWidth + 1;
+      d.lock = !sideways || Math.abs(dy) > 2 * Math.abs(dx) ? 'y' : Math.abs(dx) > 2 * Math.abs(dy) ? 'x' : null;
       if (tp) tp.dead = true;
     }
-    if (d.id !== e.pointerId) return;
-    this.s.scrollTop = d.top - (e.clientY - d.y);
-    d.samples.push([now, e.clientY]);
+    if (!d.ids.includes(e.pointerId)) return;
+    const s = this.s, [cx, cy] = this.centre(d.ids);
+    if (d.lock !== 'y') s.scrollLeft = d.left - (cx - d.cx);
+    if (d.lock !== 'x') s.scrollTop = d.top - (cy - d.cy);
+    d.samples.push([now, s.scrollLeft, s.scrollTop]);
     if (d.samples.length > 12) d.samples.shift();
     this.showBar();
   }
@@ -156,15 +193,10 @@ export class Fingers {
     if (!t) return;
     this.touches.delete(e.pointerId);
     this.lastUp = { palm: t.palm, t: now };
-    const d = this.drive;
-    if (d && d.id === e.pointerId) {
-      this.drive = null;
-      for (const [id, o] of this.touches) { // another finger still down carries on from where it is
-        if (o.palm || !o.page) continue;
-        this.drive = { id, y: o.y, top: this.s.scrollTop, samples: [] };
-        break;
-      }
-      if (!this.drive && e.type === 'pointerup') this.glide(velocity(d.samples, now));
+    if (t.page && !t.palm) {
+      const d = this.drive;
+      this.regroup(); // the fingers still down carry on from where they are
+      if (d && !this.drive && e.type === 'pointerup') this.glide(velocity(d.samples, now));
     }
     const tp = this.tap;
     if (!tp || !tp.ids.delete(e.pointerId)) return;
@@ -177,46 +209,116 @@ export class Fingers {
     if (spread <= TAP_SPREAD[tp.max] && this.onTap) this.onTap(tp.max);
   }
 
+  // ---- moving and zooming ----
+  /** The fingers on the pages that may move them or zoom: not the hand, and not resting. */
+  pageFingers() {
+    const ids = [], now = performance.now();
+    for (const [id, t] of this.touches) if (!t.palm && t.page && now - t.rt <= REST_MS) ids.push(id);
+    return ids;
+  }
+  centre(ids) {
+    let x = 0, y = 0;
+    for (const id of ids) { const t = this.touches.get(id); x += t.x; y += t.y; }
+    return [x / ids.length, y / ids.length];
+  }
+  spread(ids) { const a = this.touches.get(ids[0]), b = this.touches.get(ids[1]); return Math.hypot(a.x - b.x, a.y - b.y); }
+  /** The pages follow the point midway between the fingers ids from here on. */
+  anchor(ids, d) {
+    const [cx, cy] = this.centre(ids);
+    return { ids, cx, cy, left: this.s.scrollLeft, top: this.s.scrollTop, lock: d ? d.lock : null, samples: d ? d.samples : [] };
+  }
+  /** The fingers on the pages changed: a pinch ends, and the fingers still down carry on moving the pages. */
+  regroup() {
+    cancelAnimationFrame(this.zoomRaf);
+    this.zoomRaf = 0;
+    if (this.zoom) this.endZoom(false);
+    const ids = this.pageFingers();
+    this.pair = ids.length === 2 ? { ids, d0: this.spread(ids) } : null;
+    if (this.drive) this.drive = ids.length ? this.anchor(ids, this.drive) : null;
+  }
+  zoomFrame = () => {
+    this.zoomRaf = 0;
+    if (this.zoom) { this.moveZoom(); return; }
+    const P = this.pair, tp = this.tap, now = performance.now();
+    if (!P || this.penDown || P.ids.some((id) => now - this.touches.get(id).rt > REST_MS)) return; // one is resting
+    const tapping = !!(tp && !tp.dead && P.ids.every((id) => tp.ids.has(id)));
+    if (Math.abs(this.spread(P.ids) - P.d0) > Math.max(tapping ? TAP_MOVE : PINCH_PX, Math.min(PINCH * P.d0, 40))) this.startZoom(P.ids);
+  };
+  startZoom(ids) {
+    const [cx, cy] = this.centre(ids);
+    this.zoom = { ids, d0: this.spread(ids), s: 1, cx, cy };
+    this.drive = null; // the pinch moves the pages itself
+    if (this.tap) this.tap.dead = true;
+    if (this.onZoom) this.onZoom('start', 1, cx, cy);
+  }
+  moveZoom() {
+    const Z = this.zoom;
+    [Z.cx, Z.cy] = this.centre(Z.ids);
+    Z.s = this.spread(Z.ids) / Z.d0;
+    if (this.onZoom) this.onZoom('move', Z.s, Z.cx, Z.cy);
+  }
+  endZoom(cancel) {
+    const Z = this.zoom;
+    this.zoom = null;
+    // a finger left down moves the pages once it has moved on from here
+    for (const t of this.touches.values()) { t.x0 = t.x; t.y0 = t.y; }
+    if (this.onZoom) this.onZoom(cancel ? 'cancel' : 'end', Z.s, Z.cx, Z.cy);
+  }
+
   /** A click made by the writing hand (on a toolbar button, say) is thrown away. */
   onClick = (e) => {
     if (this.lastUp.palm && performance.now() - this.lastUp.t < 800) { e.preventDefault(); e.stopPropagation(); }
   };
 
-  /** Keep the page moving after a flick, slowing down as Safari does. v: px per ms (positive: finger moved down). */
-  glide(v) {
-    v = Math.max(-8, Math.min(8, v));
-    if (Math.abs(v) < 0.15) return;
-    let last = performance.now(), pos = this.s.scrollTop;
-    const max = this.s.scrollHeight - this.s.clientHeight;
+  /** Keep the pages moving after a flick, slowing down as Safari does. v: [x, y] scroll px per ms. */
+  glide([vx, vy]) {
+    vx = clamp(vx, -8, 8);
+    vy = clamp(vy, -8, 8);
+    if (Math.hypot(vx, vy) < 0.15) return;
+    const s = this.s, mx = s.scrollWidth - s.clientWidth, my = s.scrollHeight - s.clientHeight;
+    let last = performance.now(), x = s.scrollLeft, y = s.scrollTop;
     const step = (now) => {
-      const dt = Math.min(34, now - last);
+      const dt = Math.min(34, now - last), f = Math.pow(DECEL, dt);
       last = now;
-      v *= Math.pow(DECEL, dt);
-      pos = Math.max(0, Math.min(max, pos - v * dt));
-      this.s.scrollTop = pos;
+      vx *= f;
+      vy *= f;
+      x = clamp(x + vx * dt, 0, mx);
+      y = clamp(y + vy * dt, 0, my);
+      if (x <= 0 || x >= mx) vx = 0; // stopped by an edge
+      if (y <= 0 || y >= my) vy = 0;
+      s.scrollLeft = x;
+      s.scrollTop = y;
       this.showBar();
-      if (Math.abs(v) < 0.02 || pos <= 0 || pos >= max) { this.glideId = 0; return; }
+      if (Math.hypot(vx, vy) < 0.02) { this.glideId = 0; return; }
       this.glideId = requestAnimationFrame(step);
     };
     this.glideId = requestAnimationFrame(step);
   }
   stopGlide() { if (this.glideId) cancelAnimationFrame(this.glideId); this.glideId = 0; }
 
-  /** A thin scroll indicator while the pages move, like Safari's. */
+  /** Thin scroll indicators while the pages move, like Safari's. */
   showBar() {
-    const s = this.s, H = s.clientHeight, total = s.scrollHeight, top = s.getBoundingClientRect().top;
-    if (total <= H + 1) return;
-    const pad = parseFloat(getComputedStyle(s).paddingTop) - 16, track = H - pad - 12;
-    const len = Math.max(36, (track * H) / total), y = pad + ((track - len) * s.scrollTop) / (total - H);
-    this.bar.style.height = len + 'px';
-    this.bar.style.transform = `translateY(${top + y}px)`;
-    this.bar.classList.add('show');
+    const s = this.s, r = s.getBoundingClientRect(), H = s.clientHeight, W = s.clientWidth;
+    if (s.scrollHeight > H + 1) {
+      const total = s.scrollHeight, pad = parseFloat(getComputedStyle(s).paddingTop) - 16, track = H - pad - 12;
+      const len = Math.max(36, (track * H) / total), y = pad + ((track - len) * s.scrollTop) / (total - H);
+      this.bar.style.height = len + 'px';
+      this.bar.style.transform = `translateY(${r.top + y}px)`;
+      this.bar.classList.add('show');
+    }
+    if (s.scrollWidth > W + 1) {
+      const total = s.scrollWidth, track = W - 24, len = Math.max(36, (track * W) / total), x = 12 + ((track - len) * s.scrollLeft) / (total - W);
+      this.barX.style.width = len + 'px';
+      this.barX.style.transform = `translateX(${r.left + x}px)`;
+      this.barX.classList.add('show');
+    }
     clearTimeout(this.barTimer);
-    this.barTimer = setTimeout(() => this.bar.classList.remove('show'), 700);
+    this.barTimer = setTimeout(() => { this.bar.classList.remove('show'); this.barX.classList.remove('show'); }, 700);
   }
 
   destroy() {
     this.stopGlide();
+    cancelAnimationFrame(this.zoomRaf);
     clearTimeout(this.barTimer);
     this.root.removeEventListener('pointerdown', this.on, true);
     this.root.removeEventListener('pointermove', this.on, true);
@@ -228,10 +330,10 @@ export class Fingers {
   }
 }
 
-/** Finger speed over its last 100 ms of movement (px per ms); 0 if it stopped before lifting. */
+/** Scroll speed over the last 100 ms of finger movement ([x, y] px per ms); 0 if the fingers stopped before lifting. */
 function velocity(samples, now) {
   const recent = samples.filter(([t]) => now - t < 100);
-  if (recent.length < 2 || now - recent[recent.length - 1][0] > 50) return 0;
-  const [t0, y0] = recent[0], [t1, y1] = recent[recent.length - 1];
-  return t1 > t0 ? (y1 - y0) / (t1 - t0) : 0;
+  if (recent.length < 2 || now - recent[recent.length - 1][0] > 50) return [0, 0];
+  const a = recent[0], b = recent[recent.length - 1], dt = b[0] - a[0];
+  return dt > 0 ? [(b[1] - a[1]) / dt, (b[2] - a[2]) / dt] : [0, 0];
 }
