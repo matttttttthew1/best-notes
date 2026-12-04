@@ -32,6 +32,10 @@ const ICONS = {
   page: '<rect x="5" y="3" width="14" height="18" rx="2.2"/><path d="M8.5 8h7M8.5 11.5h7M8.5 15h4.5"/>',
   edit: '<path d="M4 20h4L19.2 8.8a2.8 2.8 0 0 0-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   trash: '<path d="M4.5 7h15M10 11v6M14 11v6M6.5 7l1 12a2 2 0 0 0 2 2h5a2 2 0 0 0 2-2l1-12M9 7V4.5h6V7"/>',
+  down: '<path d="m6.5 9.5 5.5 5.5 5.5-5.5"/>',
+  weight: '<path d="M4 6.5h16" stroke-width="1.2"/><path d="M4 12h16" stroke-width="2.4"/><path d="M4 18h16" stroke-width="3.8"/>',
+  share: '<path d="M12 14.5V3.5"/><path d="m7.8 7.5 4.2-4.2 4.2 4.2"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5a2 2 0 0 0-2-2h-1.5"/>',
+  import: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M12 10.5v6.5"/><path d="m9.2 14.2 2.8 2.8 2.8-2.8"/>',
 };
 export function icon(name, size = 22) {
   return `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -45,12 +49,15 @@ export function iconEl(name, size) {
 export const loadJSON = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (_) { return d; } };
 export const saveJSON = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) { /* private mode */ } };
 
-/** Centered modal card. actions: [{ label, role: 'primary'|'danger'|'plain', onClick }]. Return false from onClick to keep it open. */
-export function sheet({ title, body, actions = [], onClose }) {
+/**
+ * Centered modal card. actions: [{ label, role: 'primary'|'danger'|'plain', onClick }]. Return false from onClick to keep it open.
+ * locked: no closing by tapping outside or pressing Escape (for work in progress).
+ */
+export function sheet({ title, body, actions = [], onClose, locked = false }) {
   const panel = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('h2', null, title), body);
-  const modal = h('div', { class: 'modal' }, h('div', { class: 'backdrop', onclick: () => close() }), panel);
+  const modal = h('div', { class: 'modal' }, h('div', { class: 'backdrop', onclick: () => { if (!locked) close(); } }), panel);
   let closed = false;
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); if (!locked) close(); } };
   function close() {
     if (closed) return;
     closed = true;
@@ -70,6 +77,20 @@ export function sheet({ title, body, actions = [], onClose }) {
   return { close, el: panel, primary: panel.querySelector('.btn-primary, .btn-danger') };
 }
 
+/** A dialog with a progress bar. set(fraction, text) updates it. */
+export function progressSheet(title) {
+  const fill = h('span', { class: 'prog-fill' }), text = h('p', { class: 'sheet-msg prog-text' }, '\u00a0');
+  const s = sheet({ title, body: h('div', { class: 'prog' }, h('div', { class: 'prog-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100' }, fill), text), locked: true });
+  return {
+    close: s.close,
+    set(f, msg) {
+      fill.style.transform = `scaleX(${Math.max(0, Math.min(1, f))})`;
+      fill.parentNode.setAttribute('aria-valuenow', String(Math.round(f * 100)));
+      if (msg != null) text.textContent = msg;
+    },
+  };
+}
+
 export function confirmDialog({ title, message, confirm = 'Delete' }) {
   return new Promise((resolve) => {
     sheet({
@@ -87,7 +108,7 @@ export function shake(el) {
 export function popover(anchor, content, { side = 'bottom', className = '' } = {}) {
   const pop = h('div', { class: 'pop ' + className, role: 'dialog' }, content);
   const layer = h('div', { class: 'pop-layer' }, pop);
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }; // Escape closes only the popover
   function close() {
     if (!layer.isConnected) return;
     layer.remove();

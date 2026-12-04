@@ -54,8 +54,16 @@ function show(next, dir) {
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('dblclick', (e) => e.preventDefault());
 
+// A full-screen message, for the rare times notes can't be opened yet.
+const notice = (title, text) => root.replaceChildren(h('div', { class: 'notice' }, h('h2', null, title), h('p', null, text)));
+
 (async () => {
-  await openStore();
+  try {
+    await openStore(() => notice('Updating your notes…', 'Best Notes is also open in another tab or window. Close it there to finish.'));
+  } catch (err) {
+    return notice('Best Notes has been updated', 'Close Best Notes and open it again to use the new version.');
+  }
+  root.replaceChildren();
   window.addEventListener('hashchange', route);
   await route();
   const framed = window.top !== window.self;

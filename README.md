@@ -17,8 +17,25 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
   left/right walls make it vertical, top/bottom make it horizontal. Drop it mid-screen to float.
 - **Sizes:** tap a dot to pick it; tap the selected dot again to change it; **+** adds a preset (up to 5 per tool).
 - **Colours:** three quick colours per tool; tap the selected one again to change it.
-- **Page:** the page icon (top right) switches white/black paper and blank/lined/dotted.
-- **Undo/redo:** top right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
+- **Eraser:** when it's picked, two mode buttons appear in the toolbar. *Whole strokes* removes any
+  stroke it touches; *Precise* removes only the ink under the eraser and leaves the rest of the stroke.
+- **Lasso (last tool):** draw a loop around writing to select it. Drag the selection to move it,
+  or use the bar above it: **Colour**, **Size** (thickness) or **Delete**.
+- **Pages** run on without gaps, so you can write across the dashed line between them.
+  A new page appears when you reach the last one.
+- **Page style:** the button at the top right (it shows the current style, e.g. *Lined*) switches
+  white/black paper and blank/lined/dotted for the whole note. Imported PDF pages keep their own look.
+- **Undo/redo:** tap the screen with **two fingers** to undo, **three fingers** to redo. Also the arrows
+  at the top right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
+- **Import a PDF** (lecture slides, handouts): open a folder, tap **Import PDF** (top right) and pick the
+  file. Each PDF page becomes a page you can write on, with a blank page after the last one.
+- **Export a PDF:** in a folder, tap **…** on a note → **Export PDF**, then **Share…** (AirDrop, Files,
+  Mail…) or **Save PDF**. Pages are saved as images at 200 dpi, so the text in the file
+  isn't selectable or searchable.
+
+## Updates
+After a new version is published, close Best Notes (swipe it away in the app switcher) and open it
+again. The first open downloads the update in the background; the next open runs it.
 
 ## Files
 | Path | What it does |
@@ -27,14 +44,21 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
 | `js/library.js` | Home screen folders and the notes inside a folder |
-| `js/editor.js` | Note pages, Pencil input, eraser, undo/redo, saving |
-| `js/toolbar.js` | The floating toolbar, docking, size presets and colours |
-| `js/ink.js` | Pen, fountain pen, pencil, marker and highlighter rendering; paper |
-| `js/db.js` | On-device storage (IndexedDB) |
-| `js/vendor/perfect-freehand.js` | Pressure-sensitive stroke shapes (MIT licence) |
+| `js/editor.js` | Note pages, Pencil input, eraser, lasso, finger-tap undo/redo, saving |
+| `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
+| `js/ink.js` | Stroke shapes and rendering for every tool; paper |
+| `js/db.js` | On-device storage (IndexedDB), including imported PDF pages |
+| `js/pdf-import.js` | Turns a PDF into a note (uses pdf.js) |
+| `js/pdf-export.js` | Writes a note out as a PDF |
+| `js/vendor/pdfjs/` | [pdf.js](https://github.com/mozilla/pdf.js) 6.5 by Mozilla (Apache License 2.0), loaded only when you import |
 | `sw.js` | Offline support. **Bump `VERSION` whenever you change any file.** |
 
 ## Hosting (free)
 Any static host works. GitHub Pages: put these files in a repository, then
 Settings → Pages → Deploy from a branch → `main` / root. The address will be
 `https://<username>.github.io/<repository>/`.
+
+## Licences
+The only outside code is pdf.js, used under the Apache License 2.0 (`js/vendor/pdfjs/LICENSE`). Its bundled fonts, image decoders and colour profile keep their own licences,
+in the same folder. pdf.js's character maps for Chinese, Japanese and Korean fonts are not included, so a
+PDF that relies on them may import with missing characters.

@@ -1,6 +1,8 @@
 // library.js: the home screen (class folders) and the inside of a folder (notes).
-import { h, iconEl, sheet, menu, confirmDialog, shake, paperPicker, folderVars, loadJSON, saveJSON } from './ui.js';
+import { h, iconEl, sheet, menu, confirmDialog, shake, paperPicker, folderVars, loadJSON, saveJSON, progressSheet, toast } from './ui.js';
 import { store, uid } from './db.js';
+import { notePDF, pdfName } from './pdf-export.js';
+import { importPDF, importError } from './pdf-import.js';
 
 export const FOLDER_COLORS = ['#E5484D', '#F76B15', '#F2B705', '#46A758', '#12A594', '#0B9FD6', '#2F6BEA', '#5B5BD6', '#8E4EC6', '#D6409F', '#A07653', '#5E6470'];
 const plural = (n) => (n === 1 ? '1 note' : n + ' notes');
@@ -61,6 +63,33 @@ function folderSheet(f, count, onSave) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') s.primary.click(); });
   sync();
   if (!f) input.focus();
+}
+
+const fmtBytes = (n) => (n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : (n / 1e6).toFixed(1) + ' MB');
+
+/** Export a note as a PDF, then offer the iPad share sheet (Save to Files, AirDrop, Mail...) or a download. */
+async function exportNote(n) {
+  const prog = progressSheet('Making PDF');
+  let blob;
+  try {
+    blob = await notePDF(n, (i, total) => prog.set(i / total, `Page ${Math.min(i + 1, total)} of ${total}`));
+  } catch (err) {
+    console.error(err);
+    prog.close();
+    toast('Couldn’t make a PDF of this note.');
+    return;
+  }
+  prog.close();
+  const name = pdfName(n.title), file = new File([blob], name, { type: 'application/pdf' }), url = URL.createObjectURL(blob);
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+  const save = h('a', { class: 'btn ' + (canShare ? 'btn-plain' : 'btn-primary'), href: url, download: name }, 'Save PDF');
+  const share = canShare ? h('button', { class: 'btn btn-primary', onclick: () => navigator.share({ files: [file], title: n.title }).catch(() => {}) }, iconEl('share', 20), 'Share…') : null;
+  sheet({
+    title: 'PDF ready',
+    body: h('div', { class: 'form' }, h('p', { class: 'sheet-msg' }, `${name} · ${fmtBytes(blob.size)}`), h('div', { class: 'sheet-actions export-actions' }, share, save)),
+    actions: [{ label: 'Done' }],
+    onClose: () => setTimeout(() => URL.revokeObjectURL(url), 60000),
+  });
 }
 
 function textSheet({ title, value, placeholder, confirm, onSave }) {
@@ -133,12 +162,29 @@ export async function folderScreen(id, nav) {
   const thumbs = new Map(await Promise.all(notes.map(async (n) => [n.id, await store.thumb(n.id)])));
 
   const grid = h('div', { class: 'grid note-grid' });
+  const picker = h('input', { type: 'file', accept: 'application/pdf,.pdf', hidden: true });
+  picker.addEventListener('change', () => { const f = picker.files && picker.files[0]; picker.value = ''; if (f) importFile(f); });
   const el = h('section', { class: 'screen folder-screen', style: folderVars(folder.color) },
     h('div', { class: 'scroll under-bar' }, grid),
     h('header', { class: 'bar glass' },
       h('div', { class: 'bar-side' }, h('button', { class: 'bar-btn back', onclick: () => nav.library() }, iconEl('back'), h('span', { class: 'back-label' }, 'Best Notes'))),
       h('div', { class: 'bar-mid bar-title' }, h('span', { class: 'title-dot' }), h('span', { class: 'title-text' }, folder.name)),
-      h('div', { class: 'bar-side end' })));
+      h('div', { class: 'bar-side end' }, h('button', { class: 'bar-btn', title: 'Make a note from a PDF, such as lecture slides', onclick: () => picker.click() }, iconEl('import'), h('span', { class: 'bar-label' }, 'Import PDF')), picker)));
+
+  async function importFile(file) {
+    const prog = progressSheet('Importing PDF');
+    prog.set(0, 'Opening ' + file.name);
+    try {
+      const st = loadJSON('bn.paper', { paper: 'white', pattern: 'lined' });
+      const note = await importPDF(file, folder, st.pattern, (i, total) => prog.set(i / total, `Page ${Math.min(i + 1, total)} of ${total}`));
+      prog.close();
+      nav.note(note.id);
+    } catch (err) {
+      console.error(err);
+      prog.close();
+      toast(importError(err));
+    }
+  }
 
   const create = () => {
     const st = loadJSON('bn.paper', { paper: 'white', pattern: 'lined' });
@@ -150,7 +196,7 @@ export async function folderScreen(id, nav) {
         label: 'Create', role: 'primary',
         onClick: () => {
           const now = Date.now(), page = { id: uid(), noteId: '', strokes: [] };
-          const note = { id: uid(), folderId: folder.id, title: input.value.trim() || 'Untitled', paper: st.paper, pattern: st.pattern, created: now, updated: now, pageIds: [page.id], scrollPage: 0 };
+          const note = { id: uid(), folderId: folder.id, title: input.value.trim() || 'Untitled', paper: st.paper, pattern: st.pattern, created: now, updated: now, pageIds: [page.id] };
           page.noteId = note.id;
           saveJSON('bn.paper', { paper: st.paper, pattern: st.pattern });
           Promise.all([store.savePages([page]), store.saveNote(note)]).then(() => nav.note(note.id));
@@ -170,6 +216,7 @@ export async function folderScreen(id, nav) {
           e.stopPropagation();
           menu(e.currentTarget, [
             { label: 'Rename', icon: 'edit', onClick: () => textSheet({ title: 'Rename note', value: n.title, placeholder: 'Untitled', confirm: 'Save', onSave: (v) => { n.title = v || 'Untitled'; store.saveNote(n); render(); } }) },
+            { label: 'Export PDF', icon: 'share', onClick: () => exportNote(n) },
             { label: 'Delete note', icon: 'trash', danger: true, onClick: async () => {
               if (!(await confirmDialog({ title: `Delete “${n.title}”?`, message: 'This can’t be undone.', confirm: 'Delete note' }))) return;
               await store.deleteNote(n);

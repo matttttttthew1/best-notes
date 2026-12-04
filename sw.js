@@ -1,10 +1,11 @@
 // sw.js: makes Best Notes open instantly and work offline.
 // Bump VERSION whenever any file changes so iPads pick up the update on their next launch.
-const VERSION = 'best-notes-v1';
+const VERSION = 'best-notes-v2';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/db.js', 'js/ui.js', 'js/ink.js', 'js/toolbar.js', 'js/editor.js', 'js/library.js',
-  'js/vendor/perfect-freehand.js', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'js/pdf-export.js', 'js/pdf-import.js', 'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
+  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -19,7 +20,15 @@ self.addEventListener('activate', (e) => {
     .then(() => self.clients.claim()));
 });
 
+// Cached files first. Anything else from this site (fonts and decoders pdf.js asks for) is kept after its first use.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  e.respondWith(caches.match(req, { ignoreSearch: true }).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok && new URL(req.url).origin === self.location.origin) {
+      const copy = res.clone();
+      caches.open(VERSION).then((c) => c.put(req, copy));
+    }
+    return res;
+  })));
 });

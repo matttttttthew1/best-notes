@@ -1,9 +1,12 @@
-// db.js: on-device storage for folders, notes, pages and thumbnails.
+// db.js: on-device storage for folders, notes, pages, thumbnails and imported page images.
 // Uses IndexedDB; falls back to memory (nothing saved) if the browser blocks it.
+import { upgrade } from './ink.js';
+
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-const NAME = 'best-notes', VERSION = 1;
-const STORES = { folders: null, notes: 'folderId', pages: 'noteId', thumbs: null };
+const NAME = 'best-notes', VERSION = 2;
+// store name -> indexed field. images: pages imported from a PDF, as JPEG blobs.
+const STORES = { folders: null, notes: 'folderId', pages: 'noteId', thumbs: null, images: 'noteId' };
 
 const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 const done = (tx) => new Promise((res, rej) => {
@@ -12,9 +15,10 @@ const done = (tx) => new Promise((res, rej) => {
 });
 const list = (x) => (Array.isArray(x) ? x : [x]);
 
-function openIDB() {
+function openIDB(onWait) {
   return new Promise((res, rej) => {
     if (!self.indexedDB) return rej(new Error('IndexedDB missing'));
+    // Some browsers never answer when storage is turned off: give up after 5 s and keep notes in memory.
     const timer = setTimeout(() => rej(new Error('IndexedDB timed out')), 5000);
     let r;
     try { r = indexedDB.open(NAME, VERSION); } catch (e) { clearTimeout(timer); return rej(e); }
@@ -26,7 +30,16 @@ function openIDB() {
         if (index) os.createIndex(index, index);
       }
     };
-    r.onsuccess = () => { clearTimeout(timer); res(r.result); };
+    // An older copy of the app, open in another tab, holds the notes at the old layout. Storage works, so
+    // don't fall back to memory (an empty library, nothing saved): wait for that tab to close.
+    r.onblocked = () => { clearTimeout(timer); if (onWait) onWait(); };
+    r.onsuccess = () => {
+      clearTimeout(timer);
+      const idb = r.result;
+      // A newer copy of the app needs to change the layout: step aside, then reload to run the newer copy.
+      idb.onversionchange = () => { idb.close(); location.reload(); };
+      res(idb);
+    };
     r.onerror = () => { clearTimeout(timer); rej(r.error); };
   });
 }
@@ -63,8 +76,14 @@ class Memory {
 }
 
 let db = new Memory();
-export async function openStore() {
-  try { db = new IDB(await openIDB()); } catch (e) { console.warn('Best Notes: storage unavailable, using memory.', e); }
+/** Open storage. onWait() is called if another tab must close first. */
+export async function openStore(onWait) {
+  try {
+    db = new IDB(await openIDB(onWait));
+  } catch (e) {
+    if (e && e.name === 'VersionError') throw e; // a newer copy of the app has updated the notes: this copy can't read them
+    console.warn('Best Notes: storage unavailable, using memory.', e);
+  }
   return db;
 }
 
@@ -83,14 +102,40 @@ export const store = {
   saveNote: (n) => db.put('notes', n),
   async deleteNote(n) {
     if (n.pageIds.length) await db.del('pages', n.pageIds);
+    const imgs = await db.getAll('images', 'noteId', n.id);
+    if (imgs.length) await db.del('images', imgs.map((i) => i.id));
     await db.del('thumbs', n.id);
     await db.del('notes', n.id);
   },
+  /** A note's pages, in order. Strokes saved by the first version are converted as they load. */
   async pages(note) {
     const out = await Promise.all(note.pageIds.map((id) => db.get('pages', id)));
-    return out.map((p, i) => p || { id: note.pageIds[i], noteId: note.id, strokes: [] });
+    return out.map((p, i) => {
+      p = p || { id: note.pageIds[i], noteId: note.id, strokes: [] };
+      p.strokes = p.strokes.map(upgrade);
+      return p;
+    });
   },
   savePages: (pages) => db.put('pages', pages),
   thumb: (id) => db.get('thumbs', id).then((t) => (t ? t.data : null)),
   saveThumb: (id, data) => db.put('thumbs', { id, data }),
+  image: (id) => db.get('images', id).then((i) => (i ? i.blob : null)),
+  /** An imported page image, decoded for drawing (width: decode it smaller, e.g. for thumbnails). */
+  bitmap: (id, width) => store.image(id).then((b) => (b ? decodeImage(b, width) : null)),
+  saveImages: (items) => db.put('images', items), // [{ id, noteId, blob }]
+  deleteImages: (ids) => db.del('images', ids),
 };
+
+/** Decode an image blob for drawing on a canvas. */
+export async function decodeImage(blob, width) {
+  if (self.createImageBitmap) {
+    if (width) { try { return await createImageBitmap(blob, { resizeWidth: width, resizeQuality: 'high' }); } catch (_) { /* older Safari: decode full size */ } }
+    try { return await createImageBitmap(blob); } catch (_) { /* fall back to an <img> */ }
+  }
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(blob), im = new Image();
+    im.onload = () => { URL.revokeObjectURL(url); res(im); };
+    im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Could not decode image')); };
+    im.src = url;
+  });
+}

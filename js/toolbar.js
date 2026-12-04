@@ -1,6 +1,6 @@
 // toolbar.js: the floating tool palette. Drag it anywhere; push it against a wall and it docks there
 // (vertical on the left/right walls, horizontal on the top/bottom walls).
-import { h, iconEl, popover, loadJSON, saveJSON } from './ui.js';
+import { h, iconEl, popover, loadJSON, saveJSON, toast } from './ui.js';
 import { TOOLS, TOOL_ORDER, PAPER, MM_PER_UNIT, inkColor, drawStroke, sampleStroke } from './ink.js';
 
 const TOOLS_KEY = 'bn.tools.v1', POS_KEY = 'bn.toolbar.v1';
@@ -9,7 +9,7 @@ const DPR = Math.min(2, window.devicePixelRatio || 1);
 
 export const INK_COLORS = ['ink', '#1D5BD6', '#D83A34', '#1F9D55', '#7A3FD1', '#E8762B', '#0E9AA7', '#D9468F', '#8A5A3B', '#6B7280', '#0B2E6B', '#C99A06'];
 export const HI_COLORS = ['#FFE14D', '#8EF0A3', '#8CD3FF', '#FF9BD2', '#FFB866', '#C8A8FF'];
-const NAMES = {
+export const NAMES = {
   ink: 'Black (white on black paper)', '#1D5BD6': 'Blue', '#D83A34': 'Red', '#1F9D55': 'Green', '#7A3FD1': 'Purple', '#E8762B': 'Orange',
   '#0E9AA7': 'Teal', '#D9468F': 'Pink', '#8A5A3B': 'Brown', '#6B7280': 'Grey', '#0B2E6B': 'Navy', '#C99A06': 'Gold',
   '#FFE14D': 'Yellow', '#8EF0A3': 'Green', '#8CD3FF': 'Blue', '#FF9BD2': 'Pink', '#FFB866': 'Orange', '#C8A8FF': 'Purple',
@@ -24,7 +24,8 @@ function defaults() {
       pencil:      { sizes: [2, 3, 5],     size: 1, colors: ['ink', '#6B7280', '#1D5BD6'], color: 0 },
       marker:      { sizes: [5, 8, 13],    size: 1, colors: ['ink', '#1D5BD6', '#D83A34'], color: 0 },
       highlighter: { sizes: [14, 20, 28],  size: 1, colors: ['#FFE14D', '#8EF0A3', '#FF9BD2'], color: 0 },
-      eraser:      { sizes: [8, 18, 36],   size: 1 },
+      eraser:      { sizes: [8, 18, 36],   size: 1, mode: 'stroke' }, // mode: 'stroke' (whole strokes) or 'precise'
+      lasso:       {},
     },
   };
 }
@@ -32,16 +33,18 @@ function loadTools() {
   const d = defaults(), saved = loadJSON(TOOLS_KEY, null);
   if (saved && saved.tools) {
     for (const t of TOOL_ORDER) {
-      const s = saved.tools[t];
-      if (s && Array.isArray(s.sizes) && s.sizes.length) d.tools[t] = Object.assign(d.tools[t], s);
+      const s = saved.tools[t], def = d.tools[t];
+      if (!s || (def.sizes && !(Array.isArray(s.sizes) && s.sizes.length))) continue;
+      Object.assign(def, s);
     }
     if (TOOLS[saved.current]) d.current = saved.current;
   }
   for (const t of TOOL_ORDER) {
     const s = d.tools[t];
-    s.size = Math.min(Math.max(0, s.size | 0), s.sizes.length - 1);
+    if (s.sizes) s.size = Math.min(Math.max(0, s.size | 0), s.sizes.length - 1);
     if (s.colors) s.color = Math.min(Math.max(0, s.color | 0), s.colors.length - 1);
   }
+  if (d.tools.eraser.mode !== 'precise') d.tools.eraser.mode = 'stroke';
   return d;
 }
 
@@ -62,26 +65,39 @@ const TOOL_ICONS = {
   marker: utensil(`<rect x="8.5" y="1.6" width="7" height="11.4" rx="2"/><path d="M9.4 13h5.2v2.8H9.4z"/><path d="M10.2 15.8h3.6v3.4a1.8 1.8 0 0 1-3.6 0z" ${TIP}/>`),
   highlighter: utensil(`<rect x="8" y="1.6" width="8" height="10.6" rx="2.2"/><path d="M8.8 12.2h6.4l-.9 3.6H9.7z"/><path d="M9.7 15.8h4.6v3.3l-4.6 2.3z" ${TIP}/>`),
   eraser: utensil(`<rect x="7.6" y="3" width="8.8" height="17.6" rx="2.4"/><path d="M7.6 11h8.8"/><path d="M7.6 14.6h8.8v3.6a2.4 2.4 0 0 1-2.4 2.4H10a2.4 2.4 0 0 1-2.4-2.4z" ${TIP}/>`),
+  lasso: `<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12.6" cy="9.4" rx="7.9" ry="5.5" stroke-dasharray="2.5 2.3"/><path d="M7.7 13.8c-1.5 1.5-1.3 3.5.5 4.3 1.6.7 1.5 2.4-.4 3.3"/></svg>`,
 };
+// Eraser modes: the whole stroke goes, or only the part the eraser covers.
+const mode = (inner) => `<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+const MODES = [
+  { id: 'stroke', name: 'Erase whole strokes', done: 'Eraser: removes whole strokes',
+    icon: mode('<path d="M3.2 16.4c2.4-7 5-7.4 7-2.8s4.4 3.8 7-3.4" stroke-dasharray="2.2 2.6"/><circle cx="17.4" cy="9.6" r="3.4"/>') },
+  { id: 'precise', name: 'Erase only what you touch', done: 'Eraser: removes only what it touches',
+    icon: mode('<path d="M3.2 16.4c1.3-3.8 2.7-5.7 4.1-5.8"/><path d="M15.2 15.4c1.1-.6 2-2 2.9-4.4"/><circle cx="11.6" cy="13" r="3.4" stroke-dasharray="1.8 1.9"/>') },
+];
 
 export class Toolbar {
   /** host: element the toolbar lives in. boundsEl: invisible element marking where it may go. */
-  constructor(host, { boundsEl, paper, scale }) {
-    this.host = host; this.boundsEl = boundsEl; this.paper = paper; this.scale = scale;
+  constructor(host, { boundsEl, paper, scale, onChange }) {
+    this.host = host; this.boundsEl = boundsEl; this.paper = paper; this.scale = scale; this.onChange = onChange;
     this.cfg = loadTools();
     this.pos = loadJSON(POS_KEY, { dock: 'bottom', t: 0.5 });
     this.x = 0; this.y = 0; this.drag = null;
     this.toolsEl = h('div', { class: 'tb-group' });
+    this.modesEl = h('div', { class: 'tb-group', role: 'radiogroup', 'aria-label': 'Eraser mode' });
     this.sizesEl = h('div', { class: 'tb-group' });
     this.colorsEl = h('div', { class: 'tb-group' });
-    this.colorSep = h('div', { class: 'tb-sep' });
+    this.seps = [h('div', { class: 'tb-sep' }), h('div', { class: 'tb-sep' }), h('div', { class: 'tb-sep' })];
     this.el = h('div', { class: 'toolbar', role: 'toolbar', 'aria-label': 'Writing tools' },
       h('div', { class: 'tb-grip', title: 'Drag to move' }, h('i')),
-      this.toolsEl, h('div', { class: 'tb-sep' }), this.sizesEl, this.colorSep, this.colorsEl);
+      this.toolsEl, this.seps[0], this.modesEl, this.seps[1], this.sizesEl, this.seps[2], this.colorsEl);
     this.ghost = h('div', { class: 'tb-ghost' });
     host.append(this.ghost, this.el);
     for (const t of TOOL_ORDER) {
       this.toolsEl.append(h('button', { class: 'tb-tool', dataset: { tool: t }, 'aria-label': TOOLS[t].name, title: TOOLS[t].name, html: TOOL_ICONS[t], onclick: () => this.select(t) }));
+    }
+    for (const m of MODES) {
+      this.modesEl.append(h('button', { class: 'tb-tool tb-mode', role: 'radio', dataset: { mode: m.id }, 'aria-label': m.name, title: m.name, html: m.icon, onclick: () => this.setMode(m) }));
     }
     this.el.addEventListener('pointerdown', this.onDown);
     this.el.addEventListener('pointermove', this.onMove);
@@ -92,14 +108,21 @@ export class Toolbar {
 
   current() {
     const t = this.cfg.current, s = this.cfg.tools[t];
-    return { tool: t, size: s.sizes[s.size], color: s.colors ? s.colors[s.color] : null };
+    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode };
+  }
+  setMode(m) {
+    const st = this.cfg.tools.eraser;
+    if (st.mode === m.id) return;
+    st.mode = m.id;
+    this.commit();
+    toast(m.done);
   }
   select(t) {
     if (t === this.cfg.current) return;
     this.cfg.current = t;
     this.commit();
   }
-  commit() { saveJSON(TOOLS_KEY, this.cfg); this.render(); this.place(true); }
+  commit() { saveJSON(TOOLS_KEY, this.cfg); this.render(); this.place(true); if (this.onChange) this.onChange(this.current()); }
 
   render() {
     const paper = this.paper(), cur = this.cfg.current, st = this.cfg.tools[cur];
@@ -110,11 +133,18 @@ export class Toolbar {
     }
     const color = st.colors ? inkColor(st.colors[st.color], paper) : null;
     this.el.style.setProperty('--dot', color || 'currentColor');
+    // show only the groups this tool uses, with a divider between neighbours
+    const show = [!!st.mode, !!st.sizes, !!st.colors];
+    [this.modesEl, this.sizesEl, this.colorsEl].forEach((g, i) => { g.hidden = !show[i]; });
+    this.seps[0].hidden = !show.some(Boolean);
+    this.seps[1].hidden = !(show[0] && (show[1] || show[2]));
+    this.seps[2].hidden = !(show[1] && show[2]);
+    for (const b of this.modesEl.children) b.setAttribute('aria-checked', String(b.dataset.mode === st.mode));
+    if (!st.sizes) { this.sizesEl.replaceChildren(); this.colorsEl.replaceChildren(); return; }
     this.sizesEl.replaceChildren(...st.sizes.map((size, i) =>
       h('button', { class: 'tb-size', 'aria-label': `Size ${fmtSize(size)}`, title: fmtSize(size), 'aria-pressed': String(i === st.size), onclick: (e) => this.tapSize(i, e.currentTarget) },
         h('span', { class: cur === 'eraser' ? 'dot ring' : 'dot', style: `--d:${dotPx(cur, size)}px` }))),
     st.sizes.length < MAX_PRESETS ? h('button', { class: 'tb-add', 'aria-label': 'Add a size preset', title: 'Add a size preset', onclick: (e) => this.addPreset(e.currentTarget) }, iconEl('plus', 16)) : '');
-    this.colorSep.hidden = this.colorsEl.hidden = !st.colors;
     this.colorsEl.replaceChildren(...(st.colors || []).map((c, i) =>
       h('button', { class: 'tb-color', 'aria-label': NAMES[c] || 'Custom colour', title: NAMES[c] || c, 'aria-pressed': String(i === st.color), onclick: (e) => this.tapColor(i, e.currentTarget) },
         h('span', { class: 'sw', style: `background:${inkColor(c, paper)}` }))));
