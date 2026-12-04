@@ -13,10 +13,15 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 
 ## Using it
 - **Apple Pencil writes, fingers scroll.** A mouse or trackpad also writes.
+- **Rest your hand on the screen while you write.** A touch counts as your hand, and does nothing (no scrolling,
+  no buttons, no moving the toolbar), if it lands while the Pencil is down or within half a second of it
+  lifting, if it's bigger than a fingertip, or if the Pencil comes down while it's still there.
 - **Toolbar:** drag it by its grip (or any empty spot). Push it against a wall to dock it:
   left/right walls make it vertical, top/bottom make it horizontal. Drop it mid-screen to float.
 - **Sizes:** tap a dot to pick it; tap the selected dot again to change it; **+** adds a preset (up to 5 per tool).
 - **Colours:** three quick colours per tool; tap the selected one again to change it.
+- **Smoothing:** tap the selected pen again. The slider (Off to Strong, 50% to start) evens out wobble in new
+  strokes for every pen, and the preview shows the effect as you drag. Corners and letter shapes are kept.
 - **Eraser:** when it's picked, two mode buttons appear in the toolbar. *Whole strokes* removes any
   stroke it touches; *Precise* removes only the ink under the eraser and leaves the rest of the stroke.
 - **Lasso (last tool):** draw a loop around writing to select it. Drag the selection to move it,
@@ -25,8 +30,9 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
   A new page appears when you reach the last one.
 - **Page style:** the button at the top right (it shows the current style, e.g. *Lined*) switches
   white/black paper and blank/lined/dotted for the whole note. Imported PDF pages keep their own look.
-- **Undo/redo:** tap the screen with **two fingers** to undo, **three fingers** to redo. Also the arrows
-  at the top right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
+- **Undo/redo:** a quick tap with **two fingers** undoes, **three fingers** redoes. Wait a moment after
+  writing (about a second): a hand moving between lines isn't taken as a tap. Also the arrows at the top
+  right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
 - **Import a PDF** (lecture slides, handouts): open a folder, tap **Import PDF** (top right) and pick the
   file. Each PDF page becomes a page you can write on, with a blank page after the last one.
 - **Export a PDF:** in a folder, tap **…** on a note → **Export PDF**, then **Share…** (AirDrop, Files,
@@ -44,9 +50,10 @@ again. The first open downloads the update in the background; the next open runs
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
 | `js/library.js` | Home screen folders and the notes inside a folder |
-| `js/editor.js` | Note pages, Pencil input, eraser, lasso, finger-tap undo/redo, saving |
+| `js/editor.js` | Note pages, Pencil input, eraser, lasso, undo/redo, saving |
+| `js/fingers.js` | Finger scrolling, two/three-finger taps, and ignoring the hand you write with |
 | `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
-| `js/ink.js` | Stroke shapes and rendering for every tool; paper |
+| `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper |
 | `js/db.js` | On-device storage (IndexedDB), including imported PDF pages |
 | `js/pdf-import.js` | Turns a PDF into a note (uses pdf.js) |
 | `js/pdf-export.js` | Writes a note out as a PDF |

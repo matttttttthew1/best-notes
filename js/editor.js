@@ -7,6 +7,7 @@ import { h, iconEl, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid } from './db.js';
 import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
+import { Fingers } from './fingers.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted' };
@@ -87,7 +88,7 @@ class Editor {
   constructor(note, folder, pages, nav) {
     this.note = note; this.folder = folder; this.nav = nav; this.pages = pages;
     this.views = []; this.undoStack = []; this.redoStack = [];
-    this.toSave = new Set(); this.active = null; this.sel = null; this.tap = null; this.lastPen = 0;
+    this.toSave = new Set(); this.active = null; this.sel = null;
     this.saveTimer = 0; this.cssW = 0; this.k = 0; this.bands = new Map(); this.raf = 0;
     this.bgs = new Map(); this.bgWant = new Set(); this.thumbBgs = new Map(); this.thumbReady = true;
     if (note.scrollY == null) note.scrollY = note.scrollPage ? note.scrollPage * PAGE_H : -1e9;
@@ -146,10 +147,11 @@ class Editor {
     s.addEventListener('pointermove', this.onMove);
     s.addEventListener('pointerup', this.onUp);
     s.addEventListener('pointercancel', this.onUp);
-    s.addEventListener('touchstart', this.onTouchStart, { passive: false });
-    s.addEventListener('touchmove', this.onTouchMove, { passive: false });
-    s.addEventListener('touchend', this.onTouchEnd);
-    s.addEventListener('touchcancel', this.onTouchEnd);
+    // fingers scroll and tap (two: undo, three: redo); a hand resting on the screen does nothing
+    this.fingers = new Fingers(this.el, s, {
+      onTap: (n) => (n === 2 ? this.undo(true) : this.redo(true)),
+      onPen: () => this.toolbar.cancelDrag(),
+    });
     s.addEventListener('contextmenu', (e) => e.preventDefault());
     this.io = new IntersectionObserver(this.onIntersect, { root: s, rootMargin: '120% 0px' });
     this.ro = new ResizeObserver(() => this.relayout());
@@ -307,7 +309,6 @@ class Editor {
     if (document.activeElement === this.title) this.title.blur();
     const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [] };
     this.active = a;
-    if (e.pointerType !== 'touch') this.lastPen = performance.now();
     try { this.scroller.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
     if (onSel) { a.move = [x, y]; this.sel.el.classList.add('moving'); this.sel.bar.classList.add('hide'); return; }
     this.clearSel();
@@ -322,7 +323,7 @@ class Editor {
       this.moveRing(e);
       this.eraseTo(x, y);
     } else {
-      a.b = new StrokeBuilder(cur.tool, cur.color, cur.size, e.pointerType);
+      a.b = new StrokeBuilder(cur.tool, cur.color, cur.size, e.pointerType, cur.smooth);
       a.paper = paperOf(this.note, this.pages[pageAt(this.offs, y)]);
       this.live.begin(a.paper, TOOLS[cur.tool].under);
       a.b.add(x, y, e.pointerType === 'pen' ? e.pressure : 0.5);
@@ -332,7 +333,6 @@ class Editor {
   onMove = (e) => {
     const a = this.active;
     if (!a || e.pointerId !== a.id) return;
-    if (a.type !== 'touch') this.lastPen = performance.now();
     const r = this.pagesEl.getBoundingClientRect(); // the page may still be gliding from a fling
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
     const evs = list && list.length ? list : [e];
@@ -361,10 +361,10 @@ class Editor {
     const a = this.active;
     if (!a || e.pointerId !== a.id) return;
     this.active = null;
-    if (a.type !== 'touch') this.lastPen = performance.now();
     try { this.scroller.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
     if (a.b) {
       if (e.type === 'pointerup') { const [x, y] = this.pt(e, this.pagesEl.getBoundingClientRect()); a.b.add(x, y, 0); }
+      else if (a.b.raw.length < 5 * 3) { this.live.clear(); return; } // cut off by the system at once: not a dot you meant
       this.commitStroke(a.b.finish());
     } else if (a.eraser) {
       this.ring.classList.remove('on');
@@ -497,34 +497,6 @@ class Editor {
     this.hudTimer = setTimeout(() => this.hud.classList.remove('show'), 700);
   }
 
-  // ---- finger gestures: two-finger tap undoes, three-finger tap redoes ----
-  onTouchStart = (e) => {
-    if (this.active) { e.preventDefault(); return; } // palm or finger while writing: don't scroll
-    for (const t of e.touches) if (t.touchType === 'stylus') { e.preventDefault(); this.tap = null; return; } // the Pencil never scrolls
-    const now = performance.now();
-    if (!this.tap) this.tap = { t0: now, max: 0, start: new Map(), moved: false };
-    for (const t of e.changedTouches) this.tap.start.set(t.identifier, [t.clientX, t.clientY]);
-    this.tap.max = Math.max(this.tap.max, e.touches.length);
-  };
-  onTouchMove = (e) => {
-    if (this.active) { e.preventDefault(); return; }
-    for (const t of e.touches) if (t.touchType === 'stylus') { e.preventDefault(); return; }
-    const tp = this.tap;
-    if (!tp) return;
-    for (const t of e.changedTouches) {
-      const s = tp.start.get(t.identifier);
-      if (s && Math.hypot(t.clientX - s[0], t.clientY - s[1]) > 14) tp.moved = true;
-    }
-  };
-  onTouchEnd = (e) => {
-    const tp = this.tap;
-    if (!tp || e.touches.length) return;
-    this.tap = null;
-    const now = performance.now();
-    if (e.type === 'touchcancel' || tp.moved || now - tp.t0 > 450 || now - this.lastPen < 400 || this.active) return;
-    if (tp.max === 2) this.undo(true);
-    else if (tp.max === 3) this.redo(true);
-  };
   onKey = (e) => {
     if (e.target === this.title) return;
     const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
@@ -758,5 +730,6 @@ class Editor {
     for (const img of this.thumbBgs.values()) if (img.close) img.close();
     this.live.destroy();
     this.toolbar.destroy();
+    this.fingers.destroy();
   }
 }

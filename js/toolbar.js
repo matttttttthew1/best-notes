@@ -1,7 +1,7 @@
 // toolbar.js: the floating tool palette. Drag it anywhere; push it against a wall and it docks there
 // (vertical on the left/right walls, horizontal on the top/bottom walls).
 import { h, iconEl, popover, loadJSON, saveJSON, toast } from './ui.js';
-import { TOOLS, TOOL_ORDER, PAPER, MM_PER_UNIT, inkColor, drawStroke, sampleStroke } from './ink.js';
+import { TOOLS, TOOL_ORDER, PAPER, MM_PER_UNIT, SMOOTH_MAX, inkColor, drawStroke, sampleStroke, sampleWobbly } from './ink.js';
 
 const TOOLS_KEY = 'bn.tools.v1', POS_KEY = 'bn.toolbar.v1';
 const MAX_PRESETS = 5, SNAP = 28;
@@ -18,6 +18,7 @@ export const NAMES = {
 function defaults() {
   return {
     current: 'pen',
+    smooth: 50, // % of SMOOTH_MAX, for every pen
     tools: {
       pen:         { sizes: [2, 3.2, 5],   size: 1, colors: ['ink', '#1D5BD6', '#D83A34'], color: 0 },
       fountain:    { sizes: [2.5, 4, 6.5], size: 1, colors: ['ink', '#0B2E6B', '#7A3FD1'], color: 0 },
@@ -38,6 +39,7 @@ function loadTools() {
       Object.assign(def, s);
     }
     if (TOOLS[saved.current]) d.current = saved.current;
+    if (Number.isFinite(saved.smooth)) d.smooth = Math.min(100, Math.max(0, Math.round(saved.smooth)));
   }
   for (const t of TOOL_ORDER) {
     const s = d.tools[t];
@@ -94,7 +96,7 @@ export class Toolbar {
     this.ghost = h('div', { class: 'tb-ghost' });
     host.append(this.ghost, this.el);
     for (const t of TOOL_ORDER) {
-      this.toolsEl.append(h('button', { class: 'tb-tool', dataset: { tool: t }, 'aria-label': TOOLS[t].name, title: TOOLS[t].name, html: TOOL_ICONS[t], onclick: () => this.select(t) }));
+      this.toolsEl.append(h('button', { class: 'tb-tool', dataset: { tool: t }, 'aria-label': TOOLS[t].name, title: TOOLS[t].name, html: TOOL_ICONS[t], onclick: (e) => this.select(t, e.currentTarget) }));
     }
     for (const m of MODES) {
       this.modesEl.append(h('button', { class: 'tb-tool tb-mode', role: 'radio', dataset: { mode: m.id }, 'aria-label': m.name, title: m.name, html: m.icon, onclick: () => this.setMode(m) }));
@@ -108,7 +110,7 @@ export class Toolbar {
 
   current() {
     const t = this.cfg.current, s = this.cfg.tools[t];
-    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode };
+    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode, smooth: (SMOOTH_MAX * this.cfg.smooth) / 100 };
   }
   setMode(m) {
     const st = this.cfg.tools.eraser;
@@ -117,8 +119,9 @@ export class Toolbar {
     this.commit();
     toast(m.done);
   }
-  select(t) {
-    if (t === this.cfg.current) return;
+  /** Pick a tool. Tapping the pen that's already picked opens the smoothing setting. */
+  select(t, btn) {
+    if (t === this.cfg.current) { if (this.cfg.tools[t].colors && btn) this.openSmooth(btn); return; }
     this.cfg.current = t;
     this.commit();
   }
@@ -221,6 +224,32 @@ export class Toolbar {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
+  /** How much new strokes are smoothed (one setting for every pen), with a preview of a shaky line. */
+  openSmooth(btn) {
+    const tool = this.cfg.current, st = this.cfg.tools[tool], cfg = this.cfg;
+    const val = h('span', { class: 'sp-val' });
+    const cv = h('canvas', { class: 'sp-preview', width: 232 * DPR, height: 72 * DPR });
+    const range = h('input', { type: 'range', class: 'range', min: 0, max: 100, step: 5, value: cfg.smooth, 'aria-label': 'Smoothing' });
+    const draw = () => {
+      val.textContent = cfg.smooth ? cfg.smooth + '%' : 'Off';
+      const ctx = cv.getContext('2d'), paper = this.paper(), K = 2.2 * DPR; // zoomed in, so the wobble shows
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = PAPER[paper].bg;
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      const s = sampleWobbly(tool, st.colors[st.color], Math.min(st.sizes[st.size], 4), (SMOOTH_MAX * cfg.smooth) / 100, cv.width / K, cv.height / K);
+      ctx.setTransform(K, 0, 0, K, 0, 0);
+      drawStroke(ctx, s, paper, K);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    };
+    range.addEventListener('input', () => { cfg.smooth = +range.value; draw(); });
+    range.addEventListener('change', () => this.commit());
+    popover(btn, h('div', { class: 'size-pop' },
+      h('div', { class: 'sp-head' }, h('strong', null, 'Smoothing'), val), cv, range,
+      h('div', { class: 'sp-ends' }, h('span', null, 'Off'), h('span', null, 'Strong')),
+      h('p', { class: 'sp-note' }, 'Evens out wobble in new strokes, for every pen. Corners and letter shapes are kept.')), { side: this.popSide() });
+    draw();
+  }
+
   openColor(btn) {
     const tool = this.cfg.current, st = this.cfg.tools[tool], i = st.color, paper = this.paper();
     const colors = tool === 'highlighter' ? HI_COLORS : INK_COLORS;
@@ -296,6 +325,17 @@ export class Toolbar {
     saveJSON(POS_KEY, this.pos);
     if (this.orient() !== before) this.morph(); else this.place(true);
   };
+
+  /** The Pencil came down during a drag, so the "finger" was the writing hand: put the toolbar back. */
+  cancelDrag() {
+    const d = this.drag;
+    if (!d) return;
+    this.drag = null;
+    try { this.el.releasePointerCapture(d.id); } catch (_) { /* already released */ }
+    this.el.classList.remove('dragging');
+    this.ghost.classList.remove('show');
+    this.place(true);
+  }
 
   /** Which wall (if any) the toolbar is pushed against; ties go to the wall nearest the finger. */
   snapFor(x, y, px, py, d) {

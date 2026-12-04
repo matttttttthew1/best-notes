@@ -42,8 +42,9 @@ const NIB = -Math.PI / 4; // fountain pen: italic nib held at 45 degrees
 
 /** Collects the raw input of one stroke (x, y, pressure per point) while it is written. */
 export class StrokeBuilder {
-  constructor(tool, color, size, pointerType) {
-    this.tool = tool; this.color = color; this.size = size;
+  /** smooth: extra smoothing, in note units (0: none; see SMOOTH_MAX). */
+  constructor(tool, color, size, pointerType, smooth = 0) {
+    this.tool = tool; this.color = color; this.size = size; this.smooth = smooth;
     this.sim = pointerType !== 'pen'; // no real pressure: simulate it
     this.raw = [];
     this.pr = 0.35; // last real pressure, reused if the Pencil reports 0 for an event
@@ -57,7 +58,7 @@ export class StrokeBuilder {
   get lastW() { const p = this.raw; return p.length ? p[p.length - 1] : 0.5; }
   get alpha() { return alphaFor(this.tool, this.raw, this.sim); }
   /** Centre line so far (flat x, y, radius). extra: predicted points [x, y, w, ...]. */
-  line(extra) { return centreLine(extra ? this.raw.concat(extra) : this.raw, this.tool, this.size, this.sim); }
+  line(extra) { return centreLine(extra ? this.raw.concat(extra) : this.raw, this.tool, this.size, this.sim, false, this.smooth); }
   finish() {
     const s = { v: 2, tool: this.tool, color: this.color, size: this.size, pts: Float32Array.from(this.line()) };
     if (TOOLS[this.tool].grain) s.a = this.alpha;
@@ -79,7 +80,8 @@ function alphaFor(tool, raw, sim) {
  * then give every point a radius from pressure (and, for the fountain pen, from the direction of travel).
  * baked: points from the first version, whose fountain-pen weights already include the direction.
  */
-function centreLine(raw, tool, size, sim, baked) {
+function centreLine(raw, tool, size, sim, baked, smooth = 0) {
+  if (smooth > 0) raw = smoothPath(raw, smooth);
   const T = TOOLS[tool], n = raw.length / 3, nib = T.nib && !baked;
   if (!n) return [];
   const rad = (w) => Math.max(0.2, T.thinning ? size * (0.5 - T.thinning * (0.5 - w)) : size / 2);
@@ -154,6 +156,65 @@ function taper(L) {
   for (let i = m - 2; i >= 0; i--) L[i * 3 + 2] = Math.min(L[i * 3 + 2], L[i * 3 + 5] + 0.5 * gap(i));
   return L;
 }
+/** Strongest smoothing the slider gives, in note units (1/100 inch): about how far wobble is evened out. */
+export const SMOOTH_MAX = 7;
+
+/**
+ * Smooth the path of raw input (x, y, pressure, ...) by about sigma note units: each point moves to a weighted
+ * average of its neighbours along the line. The ends stay exactly where the Pencil was, with the smoothing
+ * fading in away from them, and so do sharp corners and the turns where a letter doubles back on itself
+ * (n, m, h, the point of a v), so letters keep their shape while the wobble between those points is ironed out.
+ * The end of a stroke still being written is pinned to the Pencil, so the line never lags behind it.
+ */
+function smoothPath(raw, sigma) {
+  const n = raw.length / 3;
+  if (n < 3) return raw;
+  const X = (i) => raw[i * 3], Y = (i) => raw[i * 3 + 1], s = new Float64Array(n);
+  for (let i = 1; i < n; i++) s[i] = s[i - 1] + Math.hypot(X(i) - X(i - 1), Y(i) - Y(i - 1));
+  // corners: the direction from d behind a point to the point, against the point to d ahead, turns more than ~80°
+  const d = Math.max(2, 1.2 * sigma), turn = new Float64Array(n);
+  for (let i = 1, p = -1, q = 1; i < n - 1; i++) {
+    while (p + 1 < i && s[p + 1] <= s[i] - d) p++;
+    if (q <= i) q = i + 1;
+    while (q < n && s[q] < s[i] + d) q++;
+    if (p < 0 || q >= n) continue;
+    const ux = X(i) - X(p), uy = Y(i) - Y(p), vx = X(q) - X(i), vy = Y(q) - Y(i);
+    turn[i] = Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+  }
+  const fixed = [0];
+  for (let i = 1; i < n - 1; i++) {
+    if (turn[i] <= 1.4) continue;
+    let best = i;
+    while (i + 1 < n - 1 && turn[i + 1] > 1.4) { i++; if (turn[i] > turn[best]) best = i; }
+    fixed.push(best);
+  }
+  fixed.push(n - 1);
+  // Smooth twice and keep 2G - G(G) ("twicing"): wobble goes just the same, but curves keep their size,
+  // where one Gaussian alone would shrink a small o or e noticeably.
+  const once = gauss(raw, raw, s, fixed, sigma), twice = gauss(once, raw, s, fixed, sigma), out = raw.slice();
+  for (let i = 0; i < n; i++) { out[i * 3] = 2 * once[i * 3] - twice[i * 3]; out[i * 3 + 1] = 2 * once[i * 3 + 1] - twice[i * 3 + 1]; }
+  return out;
+}
+
+/** One Gaussian pass over P (x, y, w triples) between the fixed points, with arc lengths s of the raw line. */
+function gauss(P, raw, s, fixed, sigma) {
+  const out = P.slice(), X = (j) => P[j * 3], Y = (j) => P[j * 3 + 1];
+  for (let f = 0; f + 1 < fixed.length; f++) {
+    const a = fixed[f], b = fixed[f + 1];
+    const len = (j) => (s[Math.min(j + 1, b)] - s[Math.max(j - 1, a)]) / 2; // the stretch of line point j stands for
+    for (let i = a + 1; i < b; i++) {
+      const sg = Math.min(sigma, (s[i] - s[a]) / 2, (s[b] - s[i]) / 2);
+      if (sg < 0.05) continue;
+      const lim = 3 * sg, inv = 1 / (2 * sg * sg);
+      let sw = 0, sx = 0, sy = 0;
+      for (let j = i; j >= a && s[i] - s[j] <= lim; j--) { const w = Math.exp(-((s[i] - s[j]) ** 2) * inv) * len(j); sw += w; sx += w * X(j); sy += w * Y(j); }
+      for (let j = i + 1; j <= b && s[j] - s[i] <= lim; j++) { const w = Math.exp(-((s[j] - s[i]) ** 2) * inv) * len(j); sw += w; sx += w * X(j); sy += w * Y(j); }
+      if (sw > 1e-9) { out[i * 3] = sx / sw; out[i * 3 + 1] = sy / sw; }
+    }
+  }
+  return out;
+}
+
 // how much the curve's direction changes along the segment p1-p2 (tangents as in Catmull-Rom)
 function bend(p0, p1, p2, p3) {
   const ux = p2[0] - p0[0], uy = p2[1] - p0[1], vx = p3[0] - p1[0], vy = p3[1] - p1[1];
@@ -510,6 +571,23 @@ export function sampleStroke(tool, color, size, k, w, h) {
     const x = 16 + t * (w - 32);
     const y = h / 2 + (flat ? Math.sin(t * Math.PI) * -3 : Math.sin(t * Math.PI * 2) * h * 0.22);
     b.add(x / k, y / k, 0.25 + 0.5 * Math.sin(t * Math.PI));
+  }
+  return b.finish();
+}
+
+/**
+ * A short line of loops written with a slightly shaky hand (a fixed sample), smoothed by `smooth` note units,
+ * for the smoothing preview. Fits w x h note units.
+ */
+export function sampleWobbly(tool, color, size, smooth, w, h) {
+  const b = new StrokeBuilder(tool, color, size, 'pen', smooth), n = 300, flat = tool === 'highlighter';
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, T = t * 1.25, a = t * 4 * 2 * Math.PI;
+    const x = 8 + t * (w - 16) - (flat ? 0 : Math.sin(a) * h * 0.13);
+    const y = h * (flat ? 0.5 : 0.72) - (flat ? 0 : (1 - Math.cos(a)) * h * 0.24);
+    b.add(x + 1.1 * Math.sin(2 * Math.PI * 9.3 * T + 1) + 0.25 * rnd(), y + 1.1 * Math.sin(2 * Math.PI * 8.1 * T + 4) + 0.25 * rnd(), 0.45 + 0.2 * Math.sin(t * 6));
   }
   return b.finish();
 }

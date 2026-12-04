@@ -178,7 +178,7 @@ svg { display: block; }
 .scroller {
   position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   padding: calc(env(safe-area-inset-top) + var(--bar-h) + 22px) 0 max(45vh, 240px);
-  touch-action: pan-y; -webkit-user-select: none; user-select: none;
+  touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; /* fingers.js scrolls it */
 }
 /* Pages sit edge to edge like one long sheet; the canvas marks each page break with a dashed line. */
 .pages {
@@ -190,6 +190,13 @@ svg { display: block; }
 .black-paper .pages, .black-paper .page:not(.pdf) { background: #141517; }
 .page canvas, .live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .live { z-index: 2; }
+
+/* Scroll indicator for finger scrolling (fingers.js), like Safari's. */
+.scroll-bar {
+  position: absolute; top: 0; right: 3px; z-index: 6; width: 3px; border-radius: 2px; background: rgba(110, 112, 122, .55);
+  opacity: 0; transition: opacity .35s; pointer-events: none; will-change: transform;
+}
+.scroll-bar.show { opacity: 1; transition: opacity .08s; }
 
 /* Lasso selection: the chosen strokes on their own layer, which moves with the pen or a finger. */
 .sel { position: absolute; z-index: 3; touch-action: none; cursor: move; border-radius: 8px; transition: box-shadow .15s; }
@@ -299,6 +306,8 @@ svg { display: block; }
 .sp-del { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 42px; margin-top: 8px; border-radius: 11px; color: var(--danger); font-weight: 500; }
 .sp-del:active { background: var(--surface-2); }
 .sp-del:disabled { opacity: .35; }
+.sp-ends { display: flex; justify-content: space-between; margin: 4px 4px 0; font-size: 12px; color: var(--ink-3); }
+.sp-note { margin: 10px 4px 2px; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .range { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 36px; background: transparent; margin: 0; }
 .range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
 .range::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px; border-radius: 50%; background: #FFF; box-shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 3px 8px rgba(0, 0, 0, .18), 0 0 0 1px rgba(0, 0, 0, .06); }
