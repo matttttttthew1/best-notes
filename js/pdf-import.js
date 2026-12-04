@@ -46,7 +46,7 @@ export async function importPDF(file, folder, pattern, onProgress) {
       await store.saveImages([img]);
       saved.push(img.id);
       const h = Math.round(((PAGE_W * one.height) / one.width) * 100) / 100;
-      pages.push({ id: uid(), noteId: note.id, strokes: [], bg: img.id, h });
+      pages.push({ id: uid(), noteId: note.id, strokes: [], bg: img.id, h, updated: now });
       if (ty < thumb.height) { const th = (360 * h) / PAGE_W; tctx.drawImage(canvas, 0, ty, 360, th); ty += th; }
       page.cleanup();
     }

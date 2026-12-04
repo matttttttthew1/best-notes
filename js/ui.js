@@ -36,6 +36,7 @@ const ICONS = {
   weight: '<path d="M4 6.5h16" stroke-width="1.2"/><path d="M4 12h16" stroke-width="2.4"/><path d="M4 18h16" stroke-width="3.8"/>',
   share: '<path d="M12 14.5V3.5"/><path d="m7.8 7.5 4.2-4.2 4.2 4.2"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5a2 2 0 0 0-2-2h-1.5"/>',
   import: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M12 10.5v6.5"/><path d="m9.2 14.2 2.8 2.8 2.8-2.8"/>',
+  backup: '<rect x="3" y="4" width="18" height="4.5" rx="1.2"/><path d="M4.8 8.5V18a2 2 0 0 0 2 2h10.4a2 2 0 0 0 2-2V8.5"/><path d="M12 17.2v-6"/><path d="m9.4 13.6 2.6-2.6 2.6 2.6"/>',
 };
 export function icon(name, size = 22) {
   return `<svg class="i" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -91,11 +92,11 @@ export function progressSheet(title) {
   };
 }
 
-export function confirmDialog({ title, message, confirm = 'Delete' }) {
+export function confirmDialog({ title, message, confirm = 'Delete', role = 'danger' }) {
   return new Promise((resolve) => {
     sheet({
       title, body: h('p', { class: 'sheet-msg' }, message), onClose: () => resolve(false),
-      actions: [{ label: 'Cancel' }, { label: confirm, role: 'danger', onClick: () => resolve(true) }],
+      actions: [{ label: 'Cancel' }, { label: confirm, role, onClick: () => resolve(true) }],
     });
   });
 }

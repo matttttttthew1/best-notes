@@ -847,9 +847,10 @@ class Editor {
   save() {
     clearTimeout(this.saveTimer);
     if (!this.toSave.size) return;
-    const pages = [...this.toSave];
+    const pages = [...this.toSave], now = Date.now();
     this.toSave.clear();
-    this.note.updated = Date.now();
+    for (const p of pages) p.updated = now; // "Today" in the folder view finds pages by this
+    this.note.updated = now;
     this.note.pageIds = this.pages.map((p) => p.id);
     store.savePages(pages).catch(this.fail);
     store.saveNote(this.note).catch(this.fail);

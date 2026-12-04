@@ -126,6 +126,15 @@ export const store = {
   deleteImages: (ids) => db.del('images', ids),
 };
 
+/** Every store by name, record for record, for backups (backup.js). */
+export const STORE_NAMES = Object.keys(STORES);
+export const raw = {
+  all: (s, index, key) => db.getAll(s, index, key),
+  get: (s, id) => db.get(s, id),
+  put: (s, items) => db.put(s, items),
+  del: (s, ids) => db.del(s, ids),
+};
+
 /** Decode an image blob for drawing on a canvas. */
 export async function decodeImage(blob, width) {
   if (self.createImageBitmap) {
