@@ -9,7 +9,8 @@ Home Screen: full screen, works offline, no App Store, no subscription.
 3. Open Best Notes from the Home Screen icon from now on.
 
 Your notes are stored **only on that iPad** (in the Home Screen app's own storage).
-Deleting the Home Screen icon deletes the notes, so don't remove it.
+Deleting the Home Screen icon deletes the notes, so don't remove it, and back them up every week or so
+(see **Backup** below).
 
 ## Using it
 - **Apple Pencil writes, fingers scroll.** A mouse or trackpad also writes.
@@ -38,7 +39,9 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 - **Pages** run on without gaps, so you can write across the dashed line between them.
   A new page appears when you reach the last one.
 - **Page style:** the button at the top right (it shows the current style, e.g. *Lined*) switches
-  white/black paper and blank/lined/dotted for the whole note. Imported PDF pages keep their own look.
+  white/black paper and blank, lined, dotted, grid or engineering for the whole note. *Grid* is quarter-inch
+  squares. *Engineering* is green squares, five to the inch, inside a border on every page, under a three-box
+  header (name, date, page…). Imported PDF pages keep their own look.
 - **Undo/redo:** a quick tap with **two fingers** undoes, **three fingers** redoes. It works while your other
   hand rests on the screen. Wait half a second after writing: a hand moving between lines isn't taken as a
   tap. Also the arrows at the top right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
@@ -47,8 +50,28 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 - **Import a PDF** (lecture slides, handouts): open a folder, tap **Import PDF** (top right) and pick the
   file. Each PDF page becomes a page you can write on, with a blank page after the last one.
 - **Export a PDF:** in a folder, tap **…** on a note → **Export PDF**, then **Share…** (AirDrop, Files,
-  Mail…) or **Save PDF**. Pages are saved as images at 200 dpi, so the text in the file
-  isn't selectable or searchable.
+  Mail…) or **Save PDF**. Pages are saved as images at 200 dpi, so your writing isn't selectable or
+  searchable. Each page carries an invisible label with its note's title and page number, e.g.
+  *Lecture 3 (page 2 of 4)*, so Claude can tell which note a page came from.
+- **Today's pages (for a Claude project):** in a folder, tap **Today** (top right). It makes one PDF of every
+  page written on or imported in that folder since midnight, oldest note first, each page labelled as above
+  (165 dpi, to keep the file small). Tap **Share…** → **Claude** and pick the project. It warns you if the
+  PDF is over 100 pages (Claude reads handwriting only in PDFs of up to 100 pages) or over 30 MB (the
+  largest file a project takes).
+
+## Backup
+Your notes are only on the iPad, so keep a copy elsewhere:
+1. On the home screen, tap **Backup** (top right) → **Back up now**.
+2. Tap **Share…** → **Save to Files** → **iCloud Drive** → **Save**.
+
+The file, *Best Notes backup YYYY-MM-DD.zip*, holds every folder, note and page (imported PDF pages
+included) and your toolbar settings. A dot on **Backup** means you've written something since your last
+backup and it was more than a week ago.
+
+**Restore:** **Backup** → **Restore from a backup…** and pick the file. Notes missing from this iPad are
+added and notes changed since are brought up to date. Nothing on the iPad is deleted, and a note that is
+newer on the iPad than in the backup is kept as it is. To move your notes to a new iPad, back up on the old
+one and restore on the new one.
 
 ## Updates
 After a new version is published, close Best Notes (swipe it away in the app switcher) and open it
@@ -60,14 +83,15 @@ again. The first open downloads the update in the background; the next open runs
 | `index.html` | App shell |
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
-| `js/library.js` | Home screen folders and the notes inside a folder |
+| `js/library.js` | Home screen folders, the notes inside a folder, the Backup and Today buttons |
 | `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, zoom, undo/redo, saving |
 | `js/fingers.js` | Finger scrolling, pinch to zoom, two/three-finger taps, and ignoring the hand you write with |
 | `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
-| `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper |
+| `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper (lined, dotted, grid, engineering) |
 | `js/db.js` | On-device storage (IndexedDB), including imported PDF pages |
+| `js/backup.js` | Backup and restore: every note in one .zip file, and merging one back in |
 | `js/pdf-import.js` | Turns a PDF into a note (uses pdf.js) |
-| `js/pdf-export.js` | Writes a note out as a PDF |
+| `js/pdf-export.js` | Writes a note, or a folder's pages from today, out as a PDF |
 | `js/vendor/pdfjs/` | [pdf.js](https://github.com/mozilla/pdf.js) 6.5 by Mozilla (Apache License 2.0), loaded only when you import |
 | `sw.js` | Offline support. **Bump `VERSION` whenever you change any file.** |
 

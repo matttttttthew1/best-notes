@@ -1,9 +1,9 @@
 // sw.js: makes Best Notes open instantly and work offline.
 // Bump VERSION whenever any file changes so iPads pick up the update on their next launch.
-const VERSION = 'best-notes-v5';
+const VERSION = 'best-notes-v6';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/db.js', 'js/ui.js', 'js/ink.js', 'js/toolbar.js', 'js/editor.js', 'js/library.js', 'js/fingers.js',
+  'js/app.js', 'js/db.js', 'js/ui.js', 'js/ink.js', 'js/toolbar.js', 'js/editor.js', 'js/library.js', 'js/fingers.js', 'js/backup.js',
   'js/pdf-export.js', 'js/pdf-import.js', 'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];

@@ -183,7 +183,7 @@ export class Fingers {
     const s = this.s, [cx, cy] = this.centre(d.ids);
     if (d.lock !== 'y') s.scrollLeft = d.left - (cx - d.cx);
     if (d.lock !== 'x') s.scrollTop = d.top - (cy - d.cy);
-    d.samples.push([now, s.scrollLeft, s.scrollTop]);
+    d.samples.push([now, when(e, now), s.scrollLeft, s.scrollTop]);
     if (d.samples.length > 12) d.samples.shift();
     this.showBar();
   }
@@ -196,7 +196,7 @@ export class Fingers {
     if (t.page && !t.palm) {
       const d = this.drive;
       this.regroup(); // the fingers still down carry on from where they are
-      if (d && !this.drive && e.type === 'pointerup') this.glide(velocity(d.samples, now));
+      if (d && !this.drive && e.type === 'pointerup') this.glide(velocity(d.samples, now, when(e, now)));
     }
     const tp = this.tap;
     if (!tp || !tp.ids.delete(e.pointerId)) return;
@@ -330,10 +330,22 @@ export class Fingers {
   }
 }
 
-/** Scroll speed over the last 100 ms of finger movement ([x, y] px per ms); 0 if the fingers stopped before lifting. */
-function velocity(samples, now) {
-  const recent = samples.filter(([t]) => now - t < 100);
-  if (recent.length < 2 || now - recent[recent.length - 1][0] > 50) return [0, 0];
-  const a = recent[0], b = recent[recent.length - 1], dt = b[0] - a[0];
-  return dt > 0 ? [(b[1] - a[1]) / dt, (b[2] - a[2]) / dt] : [0, 0];
+/** When an event happened, by its own timestamp; the handling time `now` if the timestamp looks wrong. */
+function when(e, now) {
+  const t = e.timeStamp;
+  return t > 0 && t <= now && now - t < 500 ? t : now;
+}
+
+/** Scroll speed over the last 100 ms of finger movement ([x, y] px per ms); 0 if the fingers stopped before lifting.
+ *  samples: [handled, happened, left, top]. Timed by when the events happened first: if the app was busy (drawing
+ *  tiles, say) as the finger lifted, the lift is handled late and would make a flick look like a finger that stopped.
+ *  Then by when they were handled, so it glides at least whenever it did before. */
+function velocity(samples, now, at) {
+  const speed = (i, t) => {
+    const recent = samples.filter((s) => t - s[i] < 100);
+    if (recent.length < 2 || t - recent[recent.length - 1][i] > 50) return null;
+    const a = recent[0], b = recent[recent.length - 1], dt = b[i] - a[i];
+    return dt > 0 ? [(b[2] - a[2]) / dt, (b[3] - a[3]) / dt] : null;
+  };
+  return speed(1, at) || speed(0, now) || [0, 0];
 }
