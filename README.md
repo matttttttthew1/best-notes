@@ -16,6 +16,7 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
 - **Rest your hand on the screen while you write.** A touch counts as your hand, and does nothing (no scrolling,
   no buttons, no moving the toolbar), if it lands while the Pencil is down or within half a second of it
   lifting, if it's bigger than a fingertip, or if the Pencil comes down while it's still there.
+  Safari's own press-and-hold gestures are switched off on the pages, so a resting hand can't end a stroke early.
 - **Toolbar:** drag it by its grip (or any empty spot). Push it against a wall to dock it:
   left/right walls make it vertical, top/bottom make it horizontal. Drop it mid-screen to float.
 - **Sizes:** tap a dot to pick it; tap the selected dot again to change it; **+** adds a preset (up to 5 per tool).
@@ -30,9 +31,11 @@ Deleting the Home Screen icon deletes the notes, so don't remove it.
   A new page appears when you reach the last one.
 - **Page style:** the button at the top right (it shows the current style, e.g. *Lined*) switches
   white/black paper and blank/lined/dotted for the whole note. Imported PDF pages keep their own look.
-- **Undo/redo:** a quick tap with **two fingers** undoes, **three fingers** redoes. Wait a moment after
-  writing (about a second): a hand moving between lines isn't taken as a tap. Also the arrows at the top
-  right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
+- **Undo/redo:** a quick tap with **two fingers** undoes, **three fingers** redoes. It works while your other
+  hand rests on the screen. Wait half a second after writing: a hand moving between lines isn't taken as a
+  tap. Also the arrows at the top right, or Cmd-Z / Shift-Cmd-Z with a keyboard.
+- **Title:** tap it to rename the note. Until you tap it, it ignores Pencil writing, so Scribble (iPad's
+  handwriting-to-text) can't take a stroke meant for the top of the page.
 - **Import a PDF** (lecture slides, handouts): open a folder, tap **Import PDF** (top right) and pick the
   file. Each PDF page becomes a page you can write on, with a blank page after the last one.
 - **Export a PDF:** in a folder, tap **…** on a note → **Export PDF**, then **Share…** (AirDrop, Files,

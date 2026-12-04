@@ -114,7 +114,13 @@ class Editor {
 
   build() {
     const n = this.note;
-    this.title = h('input', { class: 'title-input', value: n.title, 'aria-label': 'Note title', maxlength: '80', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'done' });
+    this.title = h('input', { class: 'title-input', value: n.title, readonly: true, 'aria-label': 'Note title', maxlength: '80', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'done' });
+    // Read-only until tapped: iPad's Scribble turns Pencil writing near a text field into typing, and the title sits
+    // just above the page, so it could take a stroke meant for the top of the page.
+    const editable = () => { this.title.readOnly = false; };
+    this.title.addEventListener('pointerdown', editable);
+    this.title.addEventListener('focus', editable);
+    this.title.addEventListener('blur', () => { this.title.readOnly = true; });
     this.title.addEventListener('keydown', (e) => { if (e.key === 'Enter') this.title.blur(); });
     this.title.addEventListener('change', () => {
       n.title = this.title.value.trim() || 'Untitled';
@@ -300,13 +306,19 @@ class Editor {
 
   // ---- pen input ----
   onDown = (e) => {
-    if (this.active || e.button > 0) return;
+    if (e.button > 0) return;
+    if (document.activeElement === this.title) this.title.blur(); // touching the page ends editing the title
+    if (this.active) {
+      // One thing at a time, but the Pencil coming down again means the last stroke's end never arrived:
+      // keep what was drawn and start the new stroke, instead of ignoring the Pencil (and undo) from now on.
+      if (e.pointerType !== 'pen' || e.pointerId === this.active.id) return;
+      this.onUp({ pointerId: this.active.id, type: 'pointercancel' });
+    }
     const onSel = !!(this.sel && this.sel.el.contains(e.target));
     if (e.pointerType === 'touch' && !onSel) return; // fingers scroll
     const r = this.pagesEl.getBoundingClientRect(), [x, y] = this.pt(e, r);
     if (!onSel && (x < 0 || x > PAGE_W || y < 0 || y > this.offs[this.offs.length - 1])) return;
     e.preventDefault();
-    if (document.activeElement === this.title) this.title.blur();
     const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [] };
     this.active = a;
     try { this.scroller.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
