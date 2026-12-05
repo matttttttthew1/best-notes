@@ -11,12 +11,14 @@ import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRect,
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
 import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
+import { recognize, lineShape, arrowShape, slope, heading } from './shapes.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
 const TILE_BUDGET = 24e6;  // device px of tiles kept at most, unless the screen alone needs more (about 100 MB)
 const MIN_ZOOM = 0.5, MAX_ZOOM = 4; // against the page filling the width of the screen
 const SNAP = 0.06;         // a zoom this close to 1 becomes exactly 1
+const HOLD_MS = 500, HOLD_PX = 5; // the pen held this still (CSS px) this long at the end of a stroke: make it a shape
 const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted', grid: 'Grid', engineering: 'Engineering' };
 const blankPage = (noteId) => ({ id: uid(), noteId, strokes: [] });
 const union = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
@@ -68,6 +70,13 @@ class LiveLayer {
     this.clear();
     const kd = this.units();
     this.mark(drawLive(this.ctx, b, paper, kd, extra), kd);
+  }
+  /** A finished stroke (a shape the pen is still holding). */
+  stroke(s, paper) {
+    this.clear();
+    const kd = this.units();
+    drawStroke(this.ctx, s, paper, kd);
+    this.mark(bbox(s), kd);
   }
   lasso(pts) {
     this.clear();
@@ -451,6 +460,7 @@ class Editor {
       this.live.begin(a.paper, TOOLS[cur.tool].under);
       a.b.add(x, y, e.pointerType === 'pen' ? e.pressure : 0.5);
       this.live.draw(a.b, a.paper);
+      if (cur.shapes) this.holdAt(a, x, y);
     }
   };
   onMove = (e) => {
@@ -460,10 +470,15 @@ class Editor {
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
     const evs = list && list.length ? list : [e];
     if (a.b) {
+      if (a.shape) { this.bendShape(a, this.pt(e, r)); return; }
       for (const ev of evs) { const [x, y] = this.pt(ev, r); a.b.add(x, y, a.type === 'pen' ? ev.pressure : 0.5); }
       // Draw slightly ahead of the pen where the browser can predict it (feels lower-latency).
       const pred = e.getPredictedEvents ? e.getPredictedEvents() : null, q = pred && pred.length ? pred[pred.length - 1] : null;
       this.live.draw(a.b, a.paper, q ? [...this.pt(q, r), a.b.lastW] : null);
+      if (a.hold) {
+        const p = (a.last = this.pt(evs[evs.length - 1], r));
+        if (Math.hypot(p[0] - a.hold[0], p[1] - a.hold[1]) * this.k > HOLD_PX) this.holdAt(a, p[0], p[1]);
+      }
     } else if (a.eraser) {
       for (const ev of evs) this.eraseTo(...this.pt(ev, r));
       this.moveRing(e);
@@ -484,8 +499,10 @@ class Editor {
     const a = this.active;
     if (!a || e.pointerId !== a.id) return;
     this.active = null;
+    clearTimeout(this.holdTimer);
     try { this.scroller.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
-    if (a.b) {
+    if (a.shape) this.commitStroke(this.shapeStroke(a));
+    else if (a.b) {
       if (e.type === 'pointerup') { const [x, y] = this.pt(e, this.pagesEl.getBoundingClientRect()); a.b.add(x, y, 0); }
       else if (a.b.raw.length < 5 * 3) { this.live.clear(); return; } // cut off by the system at once: not a dot you meant
       this.commitStroke(a.b.finish());
@@ -497,6 +514,47 @@ class Editor {
       this.finishLasso(a.lasso);
     } else if (a.move) this.dropSel();
   };
+
+  // ---- shapes: hold the pen still at the end of a stroke ----
+  holdAt(a, x, y) {
+    a.hold = [x, y];
+    clearTimeout(this.holdTimer);
+    this.holdTimer = setTimeout(() => this.makeShape(a), HOLD_MS);
+  }
+  makeShape(a) {
+    if (this.active !== a || a.shape) return;
+    const s = recognize(a.b.raw, 1 / this.k);
+    if (!s) return;
+    const L = a.b.line(), r = []; // drawn as wide as the stroke was, all the way along
+    for (let i = 2; i < L.length; i += 3) r.push(L[i]);
+    r.sort((p, q) => p - q);
+    a.r = r[r.length >> 1] || a.b.size / 2;
+    a.shape = s;
+    a.from = { at: a.last || a.hold, b: s.b, head: s.head }; // a line's end then follows the pen from here
+    this.showShape(a);
+  }
+  /** Moving the pen after a line or a straight arrow has formed moves its end (still set to 15-degree steps). */
+  bendShape(a, [x, y]) {
+    const s = a.shape, f = a.from;
+    if (s.kind !== 'line' && !(s.kind === 'arrow' && !s.curved)) return;
+    const end = [f.b[0] + x - f.at[0], f.b[1] + y - f.at[1]];
+    if (Math.hypot(end[0] - s.a[0], end[1] - s.a[1]) * this.k < 8) return; // a line, not a dot
+    a.shape = s.kind === 'line' ? lineShape(s.a, end) : arrowShape(s.a, end, f.head);
+    this.showShape(a);
+  }
+  showShape(a) {
+    const s = a.shape;
+    this.live.stroke(this.shapeStroke(a), a.paper);
+    this.flash(s.kind === 'line' ? `Line ${slope(s.a, s.b)}°` : s.kind === 'arrow' && !s.curved ? `Arrow ${heading(s.a, s.b)}°` : s.name, 1000, true);
+  }
+  /** The shape as a stroke of the pen that drew it. */
+  shapeStroke(a) {
+    const b = a.b, P = a.shape.pts, pts = new Float32Array((P.length / 2) * 3);
+    for (let i = 0, j = 0; i < P.length; i += 2, j += 3) { pts[j] = P[i]; pts[j + 1] = P[i + 1]; pts[j + 2] = a.r; }
+    const s = { v: 2, tool: b.tool, color: b.color, size: b.size, pts };
+    if (TOOLS[b.tool].grain) s.a = b.alpha;
+    return s;
+  }
 
   /** A finished stroke (note units) goes on the page where it starts. */
   commitStroke(s) {
@@ -610,8 +668,9 @@ class Editor {
     this.undoBtn.disabled = !this.undoStack.length;
     this.redoBtn.disabled = !this.redoStack.length;
   }
-  flash(msg, ms = 700) {
+  flash(msg, ms = 700, top = false) {
     this.hud.textContent = msg;
+    this.hud.classList.toggle('top', top); // out of the way of the pen
     this.hud.classList.add('show');
     clearTimeout(this.hudTimer);
     this.hudTimer = setTimeout(() => this.hud.classList.remove('show'), ms);
@@ -981,6 +1040,7 @@ class Editor {
     cancelAnimationFrame(this.raf);
     cancelAnimationFrame(this.tileRaf);
     clearTimeout(this.hudTimer);
+    clearTimeout(this.holdTimer);
     this.settle();
     this.io.disconnect();
     this.ro.disconnect();

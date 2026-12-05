@@ -19,6 +19,7 @@ function defaults() {
   return {
     current: 'pen',
     smooth: 50, // % of SMOOTH_MAX, for every pen
+    shapes: true, // hold the Pencil still at the end of a stroke to make it a neat shape
     tools: {
       pen:         { sizes: [2, 3.2, 5],   size: 1, colors: ['ink', '#1D5BD6', '#D83A34'], color: 0 },
       fountain:    { sizes: [2.5, 4, 6.5], size: 1, colors: ['ink', '#0B2E6B', '#7A3FD1'], color: 0 },
@@ -40,6 +41,7 @@ function loadTools() {
     }
     if (TOOLS[saved.current]) d.current = saved.current;
     if (Number.isFinite(saved.smooth)) d.smooth = Math.min(100, Math.max(0, Math.round(saved.smooth)));
+    if (typeof saved.shapes === 'boolean') d.shapes = saved.shapes;
   }
   for (const t of TOOL_ORDER) {
     const s = d.tools[t];
@@ -110,7 +112,7 @@ export class Toolbar {
 
   current() {
     const t = this.cfg.current, s = this.cfg.tools[t];
-    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode, smooth: (SMOOTH_MAX * this.cfg.smooth) / 100 };
+    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode, smooth: (SMOOTH_MAX * this.cfg.smooth) / 100, shapes: this.cfg.shapes };
   }
   setMode(m) {
     const st = this.cfg.tools.eraser;
@@ -119,7 +121,7 @@ export class Toolbar {
     this.commit();
     toast(m.done);
   }
-  /** Pick a tool. Tapping the pen that's already picked opens the smoothing setting. */
+  /** Pick a tool. Tapping the pen that's already picked opens the pen settings (smoothing, shapes). */
   select(t, btn) {
     if (t === this.cfg.current) { if (this.cfg.tools[t].colors && btn) this.openSmooth(btn); return; }
     this.cfg.current = t;
@@ -224,7 +226,7 @@ export class Toolbar {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
 
-  /** How much new strokes are smoothed (one setting for every pen), with a preview of a shaky line. */
+  /** Settings for every pen: how much new strokes are smoothed (with a preview of a shaky line), and shapes on or off. */
   openSmooth(btn) {
     const tool = this.cfg.current, st = this.cfg.tools[tool], cfg = this.cfg;
     const val = h('span', { class: 'sp-val' });
@@ -243,10 +245,15 @@ export class Toolbar {
     };
     range.addEventListener('input', () => { cfg.smooth = +range.value; draw(); });
     range.addEventListener('change', () => this.commit());
+    const shapes = h('button', { class: 'switch', role: 'switch', 'aria-checked': String(cfg.shapes), 'aria-label': 'Shapes' });
+    shapes.addEventListener('click', () => { cfg.shapes = !cfg.shapes; shapes.setAttribute('aria-checked', String(cfg.shapes)); this.commit(); });
     popover(btn, h('div', { class: 'size-pop' },
       h('div', { class: 'sp-head' }, h('strong', null, 'Smoothing'), val), cv, range,
       h('div', { class: 'sp-ends' }, h('span', null, 'Off'), h('span', null, 'Strong')),
-      h('p', { class: 'sp-note' }, 'Evens out wobble in new strokes, for every pen. Corners and letter shapes are kept.')), { side: this.popSide() });
+      h('p', { class: 'sp-note' }, 'Evens out wobble in new strokes, for every pen. Corners and letter shapes are kept.'),
+      h('div', { class: 'sp-sep' }),
+      h('div', { class: 'sp-head sp-switch' }, h('strong', null, 'Shapes'), shapes),
+      h('p', { class: 'sp-note' }, 'Hold the Pencil still at the end of a line, arrow, circle or box and it becomes neat. Lines snap to 15° steps.')), { side: this.popSide() });
     draw();
   }
 

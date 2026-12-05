@@ -3,7 +3,7 @@
 const VERSION = 'best-notes-v6';
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/db.js', 'js/ui.js', 'js/ink.js', 'js/toolbar.js', 'js/editor.js', 'js/library.js', 'js/fingers.js', 'js/backup.js', 'js/overview.js',
+  'js/app.js', 'js/db.js', 'js/ui.js', 'js/ink.js', 'js/toolbar.js', 'js/editor.js', 'js/library.js', 'js/fingers.js', 'js/backup.js', 'js/overview.js', 'js/shapes.js',
   'js/pdf-export.js', 'js/pdf-import.js', 'js/vendor/pdfjs/pdf.min.js', 'js/vendor/pdfjs/pdf.worker.min.js',
   'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
