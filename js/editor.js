@@ -3,12 +3,14 @@
 // undoes, a three-finger tap redoes. Pages sit edge to edge, so writing carries on across a page break. Each stroke
 // is stored on the page where it starts, in that page's units, and drawn wherever it reaches. The pages are drawn
 // in tiles at the size they are shown, and only the tiles near the screen are kept, so ink stays sharp when zoomed
-// in and long notes stay fast and within the iPad's canvas memory limit.
+// in and long notes stay fast and within the iPad's canvas memory limit. The page overview (overview.js) adds,
+// copies, moves and deletes whole pages.
 import { h, iconEl, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid } from './db.js';
 import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
 import { Fingers } from './fingers.js';
+import { pageOverview } from './overview.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
@@ -103,7 +105,7 @@ class Editor {
     this.saveTimer = 0; this.cssW = 0; this.cssH = 0; this.boardW = 0; this.k = 0; this.bands = new Map(); this.raf = 0;
     this.tiles = new Map(); this.tilePx = 0; this.tileRaf = 0; this.view = null; this.spot = null; this.layoutW = 0; this.pinch = null; this.snap = null;
     this.zoom = clamp(+note.zoom || 1, MIN_ZOOM, MAX_ZOOM);
-    this.bgs = new Map(); this.bgWant = new Set(); this.thumbBgs = new Map(); this.thumbReady = true;
+    this.bgs = new Map(); this.bgWant = new Set(); this.thumbBgs = new Map(); this.thumbWait = 0;
     if (note.scrollY == null) note.scrollY = note.scrollPage ? note.scrollPage * PAGE_H : -1e9;
     this.trimPages();
     note.pageIds = pages.map((p) => p.id);
@@ -121,7 +123,7 @@ class Editor {
       if (p.bg || p.strokes.length) used = Math.max(used, i);
       for (const s of p.strokes) used = Math.max(used, pageAt(offs, offs[i] + bbox(s)[3] - 0.01));
     });
-    if (P.length > used + 2) P.length = used + 2;
+    if (P.length > used + 2) store.deletePages(P.splice(used + 2).map((p) => p.id)).catch(() => {});
     if (P.length === used + 1) P.push(blankPage(this.note.id));
   }
 
@@ -142,10 +144,11 @@ class Editor {
     });
     this.undoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Undo', title: 'Undo (or tap with two fingers)', onclick: () => this.undo() }, iconEl('undo'));
     this.redoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Redo', title: 'Redo (or tap with three fingers)', onclick: () => this.redo() }, iconEl('redo'));
+    this.pagesBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Pages', title: 'All pages: go to one, or add, copy, move or delete pages', onclick: () => this.openPages() }, iconEl('pages'));
     this.fmtLabel = h('span', { class: 'fmt-label' });
     this.fmtBtn = h('button', { class: 'fmt', 'aria-haspopup': 'dialog', title: 'Change the page format', onclick: () => this.openPaper() }, h('span', { class: 'fmt-dot' }), this.fmtLabel, iconEl('down', 16));
     this.bar = h('header', { class: 'bar glass' },
-      h('div', { class: 'bar-side' }, h('button', { class: 'bar-btn back', onclick: () => this.nav.folder(n.folderId) }, iconEl('back'), h('span', { class: 'back-label' }, this.folder ? this.folder.name : 'Back'))),
+      h('div', { class: 'bar-side' }, h('button', { class: 'bar-btn back', onclick: () => this.nav.folder(n.folderId) }, iconEl('back'), h('span', { class: 'back-label' }, this.folder ? this.folder.name : 'Back')), this.pagesBtn),
       h('div', { class: 'bar-mid' }, this.title),
       h('div', { class: 'bar-side end' }, this.undoBtn, this.redoBtn, this.fmtBtn));
     this.pagesEl = h('div', { class: 'pages' });
@@ -379,21 +382,31 @@ class Editor {
     store.bitmap(p.bg).then((img) => {
       this.bgWant.delete(p.id);
       if (!img) return;
-      if (this.dead || !v.visible) { if (img.close) img.close(); return; }
+      const w = this.views.find((x) => x.page === p); // the pages may have been rearranged meanwhile
+      if (this.dead || !w || !w.visible) { if (img.close) img.close(); return; }
       this.bgs.set(p.id, img);
-      this.repaint([0, this.offs[v.i], PAGE_W, this.offs[v.i + 1]]);
+      this.repaint([0, this.offs[w.i], PAGE_W, this.offs[w.i + 1]]);
     }).catch((err) => { this.bgWant.delete(p.id); console.error(err); });
   }
   dropBg(p) {
     const img = this.bgs.get(p.id);
     if (img) { if (img.close) img.close(); this.bgs.delete(p.id); }
   }
+  /** Small images of the imported pages at the top of the note, for its picture in the folder view. */
   loadThumbBgs() {
-    const want = this.pages.filter((p, i) => p.bg && this.offs[i] < PAGE_H);
-    if (!want.length) return;
-    this.thumbReady = false;
-    Promise.all(want.map((p) => store.bitmap(p.bg, 720).then((img) => { if (img) this.thumbBgs.set(p.id, img); })))
-      .then(() => { this.thumbReady = true; }, (err) => console.error(err));
+    const want = new Set(this.pages.filter((p, i) => p.bg && this.offs[i] < PAGE_H));
+    for (const [id, img] of this.thumbBgs) { // let go of those no longer at the top
+      if ([...want].some((p) => p.id === id)) continue;
+      if (img.close) img.close();
+      this.thumbBgs.delete(id);
+    }
+    const load = [...want].filter((p) => !this.thumbBgs.has(p.id));
+    if (!load.length) return;
+    this.thumbWait++;
+    Promise.all(load.map((p) => store.bitmap(p.bg, 720).then((img) => {
+      if (!img) return;
+      if (this.dead || this.thumbBgs.has(p.id)) { if (img.close) img.close(); } else this.thumbBgs.set(p.id, img);
+    }))).catch((err) => console.error(err)).then(() => { this.thumbWait--; });
   }
 
   /** Note units of a stroke stored on page pi, as [x0, y0, x1, y1]. */
@@ -816,6 +829,81 @@ class Editor {
   /** Put the pages straight into place if they are still easing there (the Pencil needs to know where they are). */
   settle() { if (this.snap) { this.snap.cancel(); this.snap = null; } }
 
+  // ---- page overview ----
+  openPages() {
+    if (this.active || this.pinch) return;
+    this.clearSel();
+    pageOverview(this);
+  }
+  /** Index of the page you are on: the one a third of the way down the screen. */
+  currentPage() {
+    if (!this.k) return 0;
+    return pageAt(this.offs, (this.scroller.scrollTop - this.pagesEl.offsetTop + this.scroller.clientHeight / 3) / this.k);
+  }
+  /** Show page i from its top, where the first page shows when you open a note. */
+  jumpTo(i) {
+    this.fingers.stopGlide();
+    this.settle();
+    this.scroller.scrollTop = Math.round(this.offs[i] * this.k);
+    this.updateTiles();
+  }
+  insertPage(at) {
+    const p = blankPage(this.note.id), next = this.pages.slice();
+    next.splice(at, 0, p);
+    this.toSave.add(p);
+    this.setPages(next);
+  }
+  /** A copy of page i, after it. The copy of an imported page shares its image. */
+  duplicatePage(i) {
+    const src = this.pages[i], p = blankPage(this.note.id), next = this.pages.slice();
+    p.strokes = src.strokes.map((s) => copyStroke(s));
+    if (src.bg) p.bg = src.bg;
+    if (src.h) p.h = src.h;
+    next.splice(i + 1, 0, p);
+    this.toSave.add(p);
+    this.setPages(next);
+  }
+  movePage(i, j) {
+    const next = this.pages.slice(), [p] = next.splice(i, 1);
+    next.splice(j, 0, p);
+    this.setPages(next);
+  }
+  /** Delete page i, its record and (unless another page uses it) its image. Not undoable: the overview asks first. */
+  deletePage(i) {
+    const p = this.pages[i], next = this.pages.filter((q) => q !== p);
+    if (!p || !next.length) return;
+    this.setPages(next, [p]);
+    store.deletePages([p.id]).catch(this.fail);
+    if (p.bg && !next.some((q) => q.bg === p.bg)) store.deleteImages([p.bg]).catch(this.fail);
+  }
+  /** Lay out a new list of pages, keeping the page you are on where it is on screen. removed: pages taken out. */
+  setPages(next, removed = []) {
+    this.clearSel();
+    const s = this.scroller, cur = this.pages[this.currentPage()], dy = s.scrollTop - this.offs[this.pages.indexOf(cur)] * this.k;
+    for (const v of this.views) { this.io.unobserve(v.el); v.el.remove(); }
+    for (const p of removed) { this.dropBg(p); this.toSave.delete(p); }
+    if (removed.length) { // a change on a page that is gone can't be undone or redone
+      const gone = new Set(removed), keep = (act) => act.ops.every((op) => !gone.has(op.page));
+      this.undoStack = this.undoStack.filter(keep);
+      this.redoStack = this.redoStack.filter(keep);
+      this.updateUndo();
+    }
+    this.views = [];
+    this.pages = next;
+    this.note.pageIds = next.map((p) => p.id);
+    this.offs = offsets(next);
+    for (const p of next) this.addView(p);
+    this.sizeViews(0);
+    this.dropTiles();
+    this.live.reset();
+    const j = next.indexOf(cur);
+    if (j >= 0) s.scrollTop = this.offs[j] * this.k + dy;
+    this.updateTiles();
+    this.loadThumbBgs(); // the folder view shows the top of the note, which may now be another page
+    this.saveSoon();
+    this.saveNote();
+  }
+
   // ---- page format ----
   syncFormat() {
     const n = this.note;
@@ -877,7 +965,7 @@ class Editor {
     delete this.note.scrollPage;
     this.save();
     store.saveNote(this.note).catch(this.fail);
-    if (this.thumbReady) store.saveThumb(this.note.id, this.thumbnail()).catch(this.fail);
+    if (!this.thumbWait) store.saveThumb(this.note.id, this.thumbnail()).catch(this.fail);
   }
   onHide = (e) => { if (e.type === 'pagehide' || document.visibilityState === 'hidden') this.flush(); };
 

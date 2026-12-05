@@ -117,6 +117,7 @@ export const store = {
     });
   },
   savePages: (pages) => db.put('pages', pages),
+  deletePages: (ids) => db.del('pages', ids),
   thumb: (id) => db.get('thumbs', id).then((t) => (t ? t.data : null)),
   saveThumb: (id, data) => db.put('thumbs', { id, data }),
   image: (id) => db.get('images', id).then((i) => (i ? i.blob : null)),

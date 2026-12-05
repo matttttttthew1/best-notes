@@ -55,8 +55,8 @@ export async function notePDF(note, onProgress) {
 }
 
 /**
- * One PDF of every page written on, or added, since `since` (ms) in these notes: oldest note first, pages in order,
- * plus any page that ink from those pages runs onto. Returns { blob, pages, notes } or null if there are none.
+ * One PDF of every page written on since `since` (ms) in these notes: oldest note first, pages in order, plus any
+ * page that ink from those pages runs onto. Returns { blob, pages, notes } or null if there are none.
  */
 export async function todayPDF(notes, since, title, onProgress) {
   const jobs = [], from = new Set();
@@ -65,8 +65,10 @@ export async function todayPDF(notes, since, title, onProgress) {
     const pages = await store.pages(note), offs = offsets(pages), last = lastUsed(pages, offs), take = new Set();
     for (let i = 0; i <= last; i++) {
       const p = pages[i];
-      // pages saved before pages kept their own time count from when the note was made
-      if (!(p.bg || p.strokes.length) || (p.updated || note.created || 0) < since) continue;
+      // Pages you wrote on today, and those your writing runs onto. Imported slides only if you wrote on them: the
+      // slides themselves are better shared as the original file. Pages saved before pages kept their own time count
+      // from when the note was made.
+      if (!p.strokes.length || (p.updated || note.created || 0) < since) continue;
       take.add(i);
       for (const s of p.strokes) {
         const bottom = offs[i] + bbox(s)[3];

@@ -307,7 +307,7 @@ export async function folderScreen(id, nav) {
       h('div', { class: 'bar-side' }, h('button', { class: 'bar-btn back', onclick: () => nav.library() }, iconEl('back'), h('span', { class: 'back-label' }, 'Best Notes'))),
       h('div', { class: 'bar-mid bar-title' }, h('span', { class: 'title-dot' }), h('span', { class: 'title-text' }, folder.name)),
       h('div', { class: 'bar-side end' },
-        h('button', { class: 'bar-btn', title: 'Share one PDF of everything written or added in this folder today', onclick: () => exportToday(folder, notes) }, iconEl('share'), h('span', { class: 'bar-label' }, 'Today')),
+        h('button', { class: 'bar-btn', title: 'Share one PDF of the pages you wrote on in this folder today', onclick: () => exportToday(folder, notes) }, iconEl('share'), h('span', { class: 'bar-label' }, 'Today')),
         h('button', { class: 'bar-btn', title: 'Make a note from a PDF, such as lecture slides', onclick: () => picker.click() }, iconEl('import'), h('span', { class: 'bar-label' }, 'Import PDF')), picker)));
 
   async function importFile(file) {

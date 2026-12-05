@@ -38,6 +38,10 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
   or use the bar above it: **Colour**, **Size** (thickness) or **Delete**.
 - **Pages** run on without gaps, so you can write across the dashed line between them.
   A new page appears when you reach the last one.
+- **All pages:** the four-squares button next to the folder name shows every page of the note; the one you're
+  on is outlined. Tap a page to go to it. Press and hold a page (or tap its **…**) to add a blank page before or
+  after it, duplicate it, move it earlier or later, or delete it. Deleting a page with anything on it asks first,
+  and can't be undone.
 - **Page style:** the button at the top right (it shows the current style, e.g. *Lined*) switches
   white/black paper and blank, lined, dotted, grid or engineering for the whole note. *Grid* is quarter-inch
   squares. *Engineering* is green squares, five to the inch, inside a border on every page, under a three-box
@@ -54,8 +58,9 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
   searchable. Each page carries an invisible label with its note's title and page number, e.g.
   *Lecture 3 (page 2 of 4)*, so Claude can tell which note a page came from.
 - **Today's pages (for a Claude project):** in a folder, tap **Today** (top right). It makes one PDF of every
-  page written on or imported in that folder since midnight, oldest note first, each page labelled as above
-  (165 dpi, to keep the file small). Tap **Share…** → **Claude** and pick the project. It warns you if the
+  page you wrote on in that folder since midnight, oldest note first, each page labelled as above (165 dpi, to
+  keep the file small). Imported slides are included only if you wrote on them; add the original slide file to
+  the project if you want the whole deck. Tap **Share…** → **Claude** and pick the project. It warns you if the
   PDF is over 100 pages (Claude reads handwriting only in PDFs of up to 100 pages) or over 30 MB (the
   largest file a project takes).
 
@@ -84,7 +89,8 @@ again. The first open downloads the update in the background; the next open runs
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
 | `js/library.js` | Home screen folders, the notes inside a folder, the Backup and Today buttons |
-| `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, zoom, undo/redo, saving |
+| `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, zoom, undo/redo, saving, page changes |
+| `js/overview.js` | All pages at a glance: go to a page; add, duplicate, move or delete pages |
 | `js/fingers.js` | Finger scrolling, pinch to zoom, two/three-finger taps, and ignoring the hand you write with |
 | `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
 | `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper (lined, dotted, grid, engineering) |
