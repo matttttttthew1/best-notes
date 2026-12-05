@@ -5,13 +5,14 @@
 // in tiles at the size they are shown, and only the tiles near the screen are kept, so ink stays sharp when zoomed
 // in and long notes stay fast and within the iPad's canvas memory limit. The page overview (overview.js) adds,
 // copies, moves and deletes whole pages.
-import { h, iconEl, popover, paperPicker, saveJSON, toast } from './ui.js';
+import { h, iconEl, menu, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid } from './db.js';
 import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
 import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
 import { recognize, lineShape, arrowShape, slope, heading } from './shapes.js';
+import { getClip, hasClip, setClip, toClip } from './clipboard.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
@@ -153,13 +154,14 @@ class Editor {
     });
     this.undoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Undo', title: 'Undo (or tap with two fingers)', onclick: () => this.undo() }, iconEl('undo'));
     this.redoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Redo', title: 'Redo (or tap with three fingers)', onclick: () => this.redo() }, iconEl('redo'));
+    this.addBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Insert', 'aria-haspopup': 'menu', title: 'Paste', onclick: (e) => this.openInsert(e.currentTarget) }, iconEl('plus'));
     this.pagesBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Pages', title: 'All pages: go to one, or add, copy, move or delete pages', onclick: () => this.openPages() }, iconEl('pages'));
     this.fmtLabel = h('span', { class: 'fmt-label' });
     this.fmtBtn = h('button', { class: 'fmt', 'aria-haspopup': 'dialog', title: 'Change the page format', onclick: () => this.openPaper() }, h('span', { class: 'fmt-dot' }), this.fmtLabel, iconEl('down', 16));
     this.bar = h('header', { class: 'bar glass' },
       h('div', { class: 'bar-side' }, h('button', { class: 'bar-btn back', onclick: () => this.nav.folder(n.folderId) }, iconEl('back'), h('span', { class: 'back-label' }, this.folder ? this.folder.name : 'Back')), this.pagesBtn),
       h('div', { class: 'bar-mid' }, this.title),
-      h('div', { class: 'bar-side end' }, this.undoBtn, this.redoBtn, this.fmtBtn));
+      h('div', { class: 'bar-side end' }, this.addBtn, this.undoBtn, this.redoBtn, this.fmtBtn));
     this.pagesEl = h('div', { class: 'pages' });
     this.board = h('div', { class: 'board' }, this.pagesEl); // as wide as the screen, or the zoomed-in pages and a margin
     this.scroller = h('div', { class: 'scroller' }, this.board);
@@ -439,6 +441,8 @@ class Editor {
     if (!onSel && (x < 0 || x > PAGE_W || y < 0 || y > this.offs[this.offs.length - 1])) return;
     e.preventDefault();
     const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [] };
+    // Something pasted is selected while a pen is picked: a tap away from it only puts it down, it doesn't write.
+    if (this.sel && !onSel && cur.tool !== 'lasso') { this.clearSel(); return; }
     this.active = a;
     try { this.scroller.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
     if (onSel) { a.move = [x, y]; this.sel.el.classList.add('moving'); this.sel.bar.classList.add('hide'); return; }
@@ -681,6 +685,9 @@ class Editor {
     const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
     if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) this.redo(); else this.undo(); }
     else if (mod && key === 'y') { e.preventDefault(); this.redo(); }
+    else if (mod && key === 'c' && this.sel) { e.preventDefault(); this.selCopy(); }
+    else if (mod && key === 'x' && this.sel) { e.preventDefault(); this.selCut(); }
+    else if (mod && key === 'v' && hasClip() && !this.active) { e.preventDefault(); this.paste(); }
     else if (this.sel && (e.key === 'Backspace' || e.key === 'Delete')) { e.preventDefault(); this.selDelete(); }
     else if (this.sel && e.key === 'Escape') this.clearSel();
   };
@@ -737,9 +744,11 @@ class Editor {
   }
   selBar() {
     const bar = h('div', { class: 'sel-bar', role: 'toolbar', 'aria-label': 'Selection' },
-      h('button', { onclick: (e) => this.selColor(e.currentTarget) }, h('span', { class: 'sel-sw' }), 'Colour'),
-      h('button', { onclick: (e) => this.selSize(e.currentTarget) }, iconEl('weight', 20), 'Size'),
-      h('button', { class: 'danger', onclick: () => this.selDelete() }, iconEl('trash', 20), 'Delete'));
+      h('button', { 'aria-label': 'Colour', onclick: (e) => this.selColor(e.currentTarget) }, h('span', { class: 'sel-sw' }), h('span', { class: 'lbl' }, 'Colour')),
+      h('button', { 'aria-label': 'Thickness', onclick: (e) => this.selSize(e.currentTarget) }, iconEl('weight', 20), h('span', { class: 'lbl' }, 'Thickness')),
+      h('button', { 'aria-label': 'Copy', onclick: () => this.selCopy() }, iconEl('copy', 20), h('span', { class: 'lbl' }, 'Copy')),
+      h('button', { 'aria-label': 'Cut', onclick: () => this.selCut() }, iconEl('cut', 20), h('span', { class: 'lbl' }, 'Cut')),
+      h('button', { 'aria-label': 'Delete', class: 'danger', onclick: () => this.selDelete() }, iconEl('trash', 20), h('span', { class: 'lbl' }, 'Delete')));
     bar.addEventListener('pointerdown', (e) => e.stopPropagation()); // a tap here is not a new lasso
     return bar;
   }
@@ -776,6 +785,48 @@ class Editor {
     this.record(ops);
     this.renderSel();
     this.grow(S.box[3]);
+  }
+  /** Copy the selection, for pasting here or in another note. */
+  selCopy() {
+    const S = this.sel;
+    if (!S || !S.items.length) return;
+    const [x0, y0, x1, y1] = S.box;
+    setClip(toClip(S.items.map((t) => copyStroke(t.s, { dy: this.offs[this.pages.indexOf(t.page)] })), x0, y0, x1 - x0, y1 - y0));
+    this.flash('Copied', 900, true);
+  }
+  selCut() {
+    if (!this.sel || !this.sel.items.length) return;
+    this.selCopy();
+    this.selDelete();
+    this.flash('Cut', 900, true);
+  }
+  openInsert(btn) {
+    menu(btn, [{ icon: 'paste', label: hasClip() ? 'Paste' : 'Paste (copy something with the lasso first)', disabled: !hasClip(), onClick: () => this.paste() }]);
+  }
+  /** Put what was copied in the middle of the screen, selected, so it can be dragged into place. */
+  paste() {
+    const C = getClip();
+    if (!C || this.active) return;
+    this.clearSel();
+    const k = this.k, sr = this.scroller.getBoundingClientRect(), pr = this.pagesEl.getBoundingClientRect();
+    const top = Math.max(sr.top, this.bar.getBoundingClientRect().bottom); // below the top bar
+    const cx = ((Math.max(sr.left, pr.left) + Math.min(sr.right, pr.right)) / 2 - pr.left) / k, cy = ((top + sr.bottom) / 2 - pr.top) / k;
+    const X = clamp(cx - C.w / 2, 0, PAGE_W - C.w), Y = Math.max(0, cy - C.h / 2);
+    this.grow(Y + C.h);
+    const ops = [], items = [];
+    for (const c of C.items) {
+      const pts = Float32Array.from(c.pts);
+      for (let i = 0; i < pts.length; i += 3) { pts[i] += X; pts[i + 1] += Y; }
+      const pi = pageAt(this.offs, pts[1]), page = this.pages[pi], o = this.offs[pi]; // on the page where it starts
+      for (let i = 1; i < pts.length; i += 3) pts[i] -= o;
+      const s = { v: 2, tool: c.tool, color: c.color, size: c.size, pts };
+      if (c.a) s.a = c.a;
+      page.strokes.push(s);
+      ops.push({ page, i: page.strokes.length - 1, del: [], ins: [s] });
+      items.push({ page, s });
+    }
+    this.record(ops);
+    this.select(items);
   }
   selDelete() {
     const S = this.sel;

@@ -160,7 +160,7 @@ svg { display: block; }
   position: absolute; top: 0; left: 0; right: 0; z-index: 20;
   height: calc(var(--bar-h) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); align-items: center; gap: 8px;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(max-content, 1fr); align-items: center; gap: 8px; /* the buttons never cover the title */
 }
 .glass { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7); border-bottom: 1px solid var(--line); }
 .bar-side { display: flex; align-items: center; gap: 2px; }
@@ -227,6 +227,7 @@ svg { display: block; }
 .sel-bar button { height: 40px; padding: 0 12px 0 10px; border-radius: 11px; display: inline-flex; align-items: center; gap: 7px; font-size: 15px; font-weight: 500; white-space: nowrap; }
 .sel-bar button:active, .sel-bar button:hover { background: var(--surface-2); }
 .sel-bar .danger { color: var(--danger); }
+@media (max-width: 600px) { .sel-bar .lbl { display: none; } .sel-bar button { padding: 0 11px; } } /* narrow, e.g. Split View: icons only */
 .sel-sw { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(#F44, #FD3, #4D6, #3CF, #46F, #C4F, #F44); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .15); }
 
 /* Brief "Undo" / "Redo" after a finger tap. */
@@ -314,6 +315,7 @@ svg { display: block; }
 .menu button { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 12px; border-radius: 11px; font-size: 16px; text-align: left; }
 .menu button:active, .menu button:hover { background: var(--surface-2); }
 .menu .danger { color: var(--danger); }
+.menu button:disabled { opacity: .4; background: none; }
 
 .size-pop { width: 256px; padding: 2px; }
 .sp-head { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 4px 10px; font-size: 15px; }
@@ -468,6 +470,7 @@ a.btn.btn-primary { color: #FFF; }
   .scroll { padding-left: 18px; padding-right: 18px; }
   .folder-grid { gap: 24px 16px; }
   .back-label, .bar-label, .fmt-label { display: none; }
+  .bar { grid-template-columns: max-content minmax(0, 1fr) max-content; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

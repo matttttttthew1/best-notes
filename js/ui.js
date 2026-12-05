@@ -36,6 +36,8 @@ const ICONS = {
   up: '<path d="m6.5 14.5 5.5-5.5 5.5 5.5"/>',
   pages: '<rect x="4" y="3" width="6.8" height="8" rx="1.5"/><rect x="13.2" y="3" width="6.8" height="8" rx="1.5"/><rect x="4" y="13" width="6.8" height="8" rx="1.5"/><rect x="13.2" y="13" width="6.8" height="8" rx="1.5"/>',
   copy: '<rect x="8.5" y="8" width="11.5" height="13" rx="2"/><path d="M15.5 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2.5"/>',
+  cut: '<circle cx="6.5" cy="17.5" r="2.8"/><circle cx="17.5" cy="17.5" r="2.8"/><path d="M8.6 15.6 18.5 3.5M15.4 15.6 5.5 3.5"/>',
+  paste: '<path d="M9 4.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6.5a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="3.5" rx="1.2"/>',
   weight: '<path d="M4 6.5h16" stroke-width="1.2"/><path d="M4 12h16" stroke-width="2.4"/><path d="M4 18h16" stroke-width="3.8"/>',
   share: '<path d="M12 14.5V3.5"/><path d="m7.8 7.5 4.2-4.2 4.2 4.2"/><path d="M8.5 10.5H7a2 2 0 0 0-2 2V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6.5a2 2 0 0 0-2-2h-1.5"/>',
   import: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5"/><path d="M12 10.5v6.5"/><path d="m9.2 14.2 2.8 2.8 2.8-2.8"/>',
@@ -145,7 +147,7 @@ export function popover(anchor, content, { side = 'bottom', className = '' } = {
 export function menu(anchor, items) {
   let p;
   const body = h('div', { class: 'menu', role: 'menu' }, items.map((it) =>
-    h('button', { role: 'menuitem', class: it.danger ? 'danger' : null, onclick: () => { p.close(); it.onClick(); } }, iconEl(it.icon, 20), it.label)));
+    h('button', { role: 'menuitem', class: it.danger ? 'danger' : null, disabled: !!it.disabled, onclick: () => { p.close(); it.onClick(); } }, iconEl(it.icon, 20), it.label)));
   p = popover(anchor, body, { side: 'bottom' });
   return p;
 }

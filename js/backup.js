@@ -211,7 +211,7 @@ export async function makeBackup(onProgress) {
   const settings = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && k.startsWith('bn.') && k !== 'bn.lastBackup') settings[k] = localStorage.getItem(k);
+    if (k && k.startsWith('bn.') && k !== 'bn.lastBackup' && k !== 'bn.clipboard') settings[k] = localStorage.getItem(k); // not what was last copied
   }
   const created = Date.now();
   const counts = { folders: data.folders.length, notes: data.notes.length, pages: data.pages.length, images: data.images.length };
