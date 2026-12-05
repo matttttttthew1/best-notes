@@ -32,10 +32,27 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
 - **Colours:** three quick colours per tool; tap the selected one again to change it.
 - **Smoothing:** tap the selected pen again. The slider (Off to Strong, 50% to start) evens out wobble in new
   strokes for every pen, and the preview shows the effect as you drag. Corners and letter shapes are kept.
+- **Shapes:** draw a line, arrow, circle, ellipse, box, triangle or a few joined straight lines, then keep the
+  Pencil still on the page for half a second before lifting it. The stroke is redrawn as a neat shape in the same
+  pen, colour and thickness, and its name shows at the top. Straight edges within 4° of a multiple of 15° are set
+  to it exactly (level, upright, 30°, 45°, 60°…). After a line or straight arrow forms, keep the Pencil down and
+  move it to move the end; the label shows the angle (a line from level, 0–179°; an arrow the way it points,
+  counted anticlockwise from pointing right). Handwriting with a pause is left alone. If a shape forms when you
+  didn't want one, undo. To turn shapes off, tap the selected pen again and switch off **Shapes**.
 - **Eraser:** when it's picked, two mode buttons appear in the toolbar. *Whole strokes* removes any
   stroke it touches; *Precise* removes only the ink under the eraser and leaves the rest of the stroke.
-- **Lasso (last tool):** draw a loop around writing to select it. Drag the selection to move it,
-  or use the bar above it: **Colour**, **Size** (thickness) or **Delete**.
+- **Lasso (last tool):** draw a loop around writing to select it (a photo is picked up when the loop goes round
+  its middle, or with a tap on it). Drag the selection to move it, drag the round grip at its bottom right corner
+  to make it bigger or smaller (writing gets thicker or thinner with it), or use the bar above it: **Colour**,
+  **Thickness**, **Copy**, **Cut** or **Delete** (photos have only Copy, Cut and Delete).
+- **Paste:** tap **+** at the top of a note, then **Paste**. What you copied or cut appears in the middle of the
+  screen, selected, so you can drag it into place, in that note or any other. It is kept after you close the app.
+  While something pasted is selected, a Pencil tap away from it puts it down without writing. Cmd-C, Cmd-X and
+  Cmd-V work with a keyboard.
+- **Photos and screenshots:** tap **+** → **Photo or screenshot**, then pick a photo, take one, or choose a file.
+  It appears in the middle of the screen, selected, so you can move and resize it. Photos sit under your writing,
+  so you can write and highlight on them, and the eraser leaves them alone; to delete one, select it with the
+  lasso (tap it) and tap **Delete**. Photos are stored at up to 2048 pixels on their longer side.
 - **Pages** run on without gaps, so you can write across the dashed line between them.
   A new page appears when you reach the last one.
 - **All pages:** the four-squares button next to the folder name shows every page of the note; the one you're
@@ -69,7 +86,7 @@ Your notes are only on the iPad, so keep a copy elsewhere:
 1. On the home screen, tap **Backup** (top right) → **Back up now**.
 2. Tap **Share…** → **Save to Files** → **iCloud Drive** → **Save**.
 
-The file, *Best Notes backup YYYY-MM-DD.zip*, holds every folder, note and page (imported PDF pages
+The file, *Best Notes backup YYYY-MM-DD.zip*, holds every folder, note and page (imported PDF pages and photos
 included) and your toolbar settings. A dot on **Backup** means you've written something since your last
 backup and it was more than a week ago.
 
@@ -89,12 +106,14 @@ again. The first open downloads the update in the background; the next open runs
 | `css/app.css` | All styling (light and dark) |
 | `js/app.js` | Start-up and screen navigation |
 | `js/library.js` | Home screen folders, the notes inside a folder, the Backup and Today buttons |
-| `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, zoom, undo/redo, saving, page changes |
+| `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, copy and paste, photos, zoom, undo/redo, saving, page changes |
+| `js/shapes.js` | Recognises the shape a held stroke is meant to be (line, arrow, arc, circle, ellipse, rectangle, triangle…) |
+| `js/clipboard.js` | What was last copied or cut, kept for pasting into any note |
 | `js/overview.js` | All pages at a glance: go to a page; add, duplicate, move or delete pages |
 | `js/fingers.js` | Finger scrolling, pinch to zoom, two/three-finger taps, and ignoring the hand you write with |
-| `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes |
-| `js/ink.js` | Stroke shapes, smoothing and rendering for every tool; paper (lined, dotted, grid, engineering) |
-| `js/db.js` | On-device storage (IndexedDB), including imported PDF pages |
+| `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes, smoothing and shapes settings |
+| `js/ink.js` | Stroke shapes, smoothing and rendering for every tool and for photos; paper (lined, dotted, grid, engineering) |
+| `js/db.js` | On-device storage (IndexedDB), including imported PDF pages and photos |
 | `js/backup.js` | Backup and restore: every note in one .zip file, and merging one back in |
 | `js/pdf-import.js` | Turns a PDF into a note (uses pdf.js) |
 | `js/pdf-export.js` | Writes a note, or a folder's pages from today, out as a PDF |
