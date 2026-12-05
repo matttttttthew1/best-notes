@@ -1,7 +1,7 @@
 // overview.js: every page of a note at a glance. Tap a page to go to it. Press and hold a page (or tap its …) to add a
 // page before or after it, copy it, move it or delete it. The editor makes the changes (editor.js, "page overview").
 import { h, iconEl, sheet, menu, confirmDialog } from './ui.js';
-import { PAGE_W, renderRect } from './ink.js';
+import { PAGE_W, renderRect, photosIn } from './ink.js';
 import { store } from './db.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -12,7 +12,7 @@ export function pageOverview(ed) {
   const grid = h('div', { class: 'ov-grid' });
   const count = h('p', { class: 'sheet-msg ov-count' });
   const tiles = new Map();   // page -> its tile
-  const images = new Map();  // imported page image id -> small bitmap (or null if it couldn't be read)
+  const images = new Map();  // imported page image or photo id -> small bitmap (or null if it couldn't be read)
   const queue = new Set();   // tiles waiting to be drawn
   let raf = 0, closed = false, held = false, hold = null;
 
@@ -152,25 +152,26 @@ export function pageOverview(ed) {
   function draw(t) {
     const p = t.page, i = ed.pages.indexOf(p), w = Math.round(t.box.clientWidth * DPR);
     if (i < 0 || !w) return;
-    if (p.bg && !images.has(p.bg)) { // an imported page: its image first, decoded small
+    const top = ed.offs[i], bottom = ed.offs[i + 1], hh = Math.max(1, Math.round((w * (bottom - top)) / PAGE_W));
+    const missing = [...(p.bg ? [p.bg] : []), ...photosIn(ed.pages, ed.offs, top, bottom)].filter((id) => !images.has(id));
+    if (missing.length) { // an imported page's image and the photos on it first, decoded small
       if (!t.loading) {
         t.loading = true;
-        store.bitmap(p.bg, w).catch(() => null).then((img) => {
+        Promise.all(missing.map((id) => store.bitmap(id, w).catch(() => null).then((img) => {
+          if (closed || images.has(id)) { if (img && img.close) img.close(); } else images.set(id, img);
+        }))).then(() => {
           t.loading = false;
-          if (closed) { if (img && img.close) img.close(); return; }
-          if (!images.has(p.bg)) images.set(p.bg, img);
-          else if (img && img.close) img.close();
+          if (closed) return;
           queue.add(t);
           kick();
         });
       }
       return;
     }
-    const top = ed.offs[i], bottom = ed.offs[i + 1], hh = Math.max(1, Math.round((w * (bottom - top)) / PAGE_W));
     if (t.canvas.width !== w || t.canvas.height !== hh) { t.canvas.width = w; t.canvas.height = hh; }
     const bgs = new Map(), img = p.bg && images.get(p.bg);
     if (img) bgs.set(p.id, img);
-    renderRect(t.canvas.getContext('2d'), ed.note, ed.pages, 0, top, w / PAGE_W, 0, top, PAGE_W, bottom, { offs: ed.offs, bgs });
+    renderRect(t.canvas.getContext('2d'), ed.note, ed.pages, 0, top, w / PAGE_W, 0, top, PAGE_W, bottom, { offs: ed.offs, bgs, pics: images });
     t.dirty = false;
   }
 }

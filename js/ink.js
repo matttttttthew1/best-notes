@@ -351,6 +351,52 @@ export function drawStroke(ctx, s, paper, k) {
   fill(ctx, path, s.tool, s.color, paper, s.a || TOOLS[s.tool].alpha, k);
 }
 
+// ---------------- photos ----------------
+// A photo sits among the strokes of the page where its top left corner is: { v: 2, tool: 'photo', img, pts }, img
+// being its image's id (db.js images) and pts its top left and bottom right corners as [x, y, 0, x, y, 0].
+// Photos are drawn under all writing, and the eraser leaves them alone.
+export const isPhoto = (s) => s.tool === 'photo';
+export function photoItem(img, x, y, w, h) { return { v: 2, tool: 'photo', img, pts: Float32Array.of(x, y, 0, x + w, y + h, 0) }; }
+/** Image ids of the photos that show anywhere in note heights y0..y1. */
+export function photosIn(pages, offs, y0, y1) {
+  const ids = new Set();
+  for (let i = 0; i < pages.length && offs[i] < y1; i++) { // a photo only reaches down from where it is stored
+    for (const s of pages[i].strokes) {
+      if (s.tool !== 'photo') continue;
+      const b = bbox(s);
+      if (b[3] + offs[i] > y0 && b[1] + offs[i] < y1) ids.add(s.img);
+    }
+  }
+  return ids;
+}
+function drawPhoto(ctx, s, img) {
+  const p = s.pts, x = p[0], y = p[1], w = p[3] - p[0], h = p[4] - p[1];
+  if (img) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, x, y, w, h);
+  } else { // not decoded yet
+    ctx.fillStyle = 'rgba(128, 136, 150, 0.18)';
+    ctx.fillRect(x, y, w, h);
+  }
+}
+/** A copy of a stroke or photo grown or shrunk by f about (ax, ay); writing gets thicker or thinner with it. */
+export function scaleItem(s, ax, ay, f) {
+  const c = copyStroke(s), p = c.pts, ink = s.tool !== 'photo';
+  for (let i = 0; i < p.length; i += 3) {
+    p[i] = ax + (p[i] - ax) * f;
+    p[i + 1] = ay + (p[i + 1] - ay) * f;
+    if (ink) p[i + 2] = Math.max(0.2, p[i + 2] * f);
+  }
+  if (ink) c.size = Math.round(s.size * f * 10) / 10;
+  return c;
+}
+/** Draw a stroke or a photo (pics: image id -> decoded image). ctx must already be scaled to page units. */
+export function drawItem(ctx, s, paper, k, pics) {
+  if (s.tool === 'photo') drawPhoto(ctx, s, pics && pics.get(s.img));
+  else drawStroke(ctx, s, paper, k);
+}
+
 /** Draw a stroke that is still being written; returns its bounds in page units. */
 export function drawLive(ctx, b, paper, k, extra) {
   const line = b.line(extra);
@@ -485,6 +531,19 @@ export function renderRect(ctx, note, pages, left, top, k, x0, y0, x1, y1, opts 
       for (let x = gap / 2; x < W; x += dash + gap) if (ox + x + dash > c && ox + x < d) ctx.fillRect(Math.round(ox + x), py0, Math.round(dash), t);
     }
   }
+  // Photos, under all writing. opts.pics: image id -> decoded image; ids of those missing go into opts.missing.
+  for (let i = 0; i < pages.length && offs[i] < y1; i++) {
+    const o = offs[i];
+    for (const s of pages[i].strokes) {
+      if (s.tool !== 'photo' || (opts.skip && opts.skip.has(s))) continue;
+      const bb = bbox(s);
+      if (bb[3] + o <= y0 || bb[1] + o >= y1 || bb[2] <= x0 || bb[0] >= x1) continue;
+      const img = opts.pics && opts.pics.get(s.img);
+      if (!img && opts.missing) opts.missing.add(s.img);
+      ctx.setTransform(k, 0, 0, k, ox, (o - top) * k);
+      drawPhoto(ctx, s, img);
+    }
+  }
   for (const under of [true, false]) {
     for (let i = 0; i < pages.length; i++) {
       const o = offs[i], paper = paperOf(note, pages[i]);
@@ -509,6 +568,7 @@ export function renderRegion(ctx, note, pages, top, y0, y1, w, opts = {}) {
 
 /** Does a circle of radius R at (x, y) touch stroke s? (s's own page units) */
 export function hits(s, x, y, R) {
+  if (s.tool === 'photo') return false; // the eraser leaves photos alone: select one with the lasso to delete it
   const b = bbox(s);
   if (x < b[0] - R || x > b[2] + R || y < b[1] - R || y > b[3] + R) return false;
   const p = s.pts, n = p.length / 3;
@@ -568,6 +628,7 @@ export function eraseFrom(s, x, y, R) {
 
 /** A changed copy of stroke s: moved by (dx, dy), recoloured, and/or made thicker or thinner by `scale`. */
 export function copyStroke(s, { dx = 0, dy = 0, color, scale } = {}) {
+  if (s.tool === 'photo') { const c = photoItem(s.img, 0, 0, 0, 0); c.pts = Float32Array.from(s.pts); for (let i = 0; i < 6; i += 3) { c.pts[i] += dx; c.pts[i + 1] += dy; } return c; }
   const p = Float32Array.from(s.pts);
   for (let i = 0; i < p.length; i += 3) {
     p[i] += dx;
@@ -593,6 +654,7 @@ export function inPolygon(poly, x, y) {
 export function lassoed(s, poly, pb) {
   const b = bbox(s);
   if (b[2] < pb[0] || b[0] > pb[2] || b[3] < pb[1] || b[1] > pb[3]) return false;
+  if (s.tool === 'photo') return inPolygon(poly, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2); // a loop round its middle
   const p = s.pts, n = p.length / 3, step = Math.max(1, Math.floor(n / 40));
   let inside = 0, total = 0;
   for (let i = 0; i < n; i += step) { total++; if (inPolygon(poly, p[i * 3], p[i * 3 + 1])) inside++; }

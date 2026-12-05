@@ -6,8 +6,8 @@
 // in and long notes stay fast and within the iPad's canvas memory limit. The page overview (overview.js) adds,
 // copies, moves and deletes whole pages.
 import { h, iconEl, menu, popover, paperPicker, saveJSON, toast } from './ui.js';
-import { store, uid } from './db.js';
-import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, paperOf, inkColor } from './ink.js';
+import { store, uid, shrinkImage } from './db.js';
+import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawItem, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, scaleItem, photoItem, photosIn, isPhoto, paperOf, inkColor } from './ink.js';
 import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
 import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
@@ -20,6 +20,7 @@ const TILE_BUDGET = 24e6;  // device px of tiles kept at most, unless the screen
 const MIN_ZOOM = 0.5, MAX_ZOOM = 4; // against the page filling the width of the screen
 const SNAP = 0.06;         // a zoom this close to 1 becomes exactly 1
 const HOLD_MS = 500, HOLD_PX = 5; // the pen held this still (CSS px) this long at the end of a stroke: make it a shape
+const PIC_BUDGET = 24e6;   // px of decoded photos kept at most, unless those on screen alone need more (about 100 MB)
 const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted', grid: 'Grid', engineering: 'Engineering' };
 const blankPage = (noteId) => ({ id: uid(), noteId, strokes: [] });
 const union = (a, b) => (!a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
@@ -116,6 +117,8 @@ class Editor {
     this.tiles = new Map(); this.tilePx = 0; this.tileRaf = 0; this.view = null; this.spot = null; this.layoutW = 0; this.pinch = null; this.snap = null;
     this.zoom = clamp(+note.zoom || 1, MIN_ZOOM, MAX_ZOOM);
     this.bgs = new Map(); this.bgWant = new Set(); this.thumbBgs = new Map(); this.thumbWait = 0;
+    this.pics = new Map(); this.picWant = new Set(); this.thumbPics = new Map(); this.thumbPicWant = new Set(); // photos, decoded
+    this.busy = 0; this.copies = 0; // busy: photos being stored (clean-up waits); copies: copy operations started
     if (note.scrollY == null) note.scrollY = note.scrollPage ? note.scrollPage * PAGE_H : -1e9;
     this.trimPages();
     note.pageIds = pages.map((p) => p.id);
@@ -123,6 +126,7 @@ class Editor {
     this.build();
     for (const p of pages) this.addView(p);
     this.loadThumbBgs();
+    this.loadThumbPics();
   }
 
   /** Keep exactly one blank page after the last page with anything on it, so there is always room to write. */
@@ -154,7 +158,9 @@ class Editor {
     });
     this.undoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Undo', title: 'Undo (or tap with two fingers)', onclick: () => this.undo() }, iconEl('undo'));
     this.redoBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Redo', title: 'Redo (or tap with three fingers)', onclick: () => this.redo() }, iconEl('redo'));
-    this.addBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Insert', 'aria-haspopup': 'menu', title: 'Paste', onclick: (e) => this.openInsert(e.currentTarget) }, iconEl('plus'));
+    this.addBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Insert', 'aria-haspopup': 'menu', title: 'Add a photo or screenshot, or paste', onclick: (e) => this.openInsert(e.currentTarget) }, iconEl('plus'));
+    this.picker = h('input', { type: 'file', accept: 'image/*', hidden: true });
+    this.picker.addEventListener('change', () => { const f = this.picker.files && this.picker.files[0]; this.picker.value = ''; if (f) this.insertPhoto(f); });
     this.pagesBtn = h('button', { class: 'bar-btn icon', 'aria-label': 'Pages', title: 'All pages: go to one, or add, copy, move or delete pages', onclick: () => this.openPages() }, iconEl('pages'));
     this.fmtLabel = h('span', { class: 'fmt-label' });
     this.fmtBtn = h('button', { class: 'fmt', 'aria-haspopup': 'dialog', title: 'Change the page format', onclick: () => this.openPaper() }, h('span', { class: 'fmt-dot' }), this.fmtLabel, iconEl('down', 16));
@@ -168,7 +174,7 @@ class Editor {
     this.boundsEl = h('div', { class: 'tb-bounds', 'aria-hidden': 'true' });
     this.ring = h('div', { class: 'eraser-ring', 'aria-hidden': 'true' });
     this.hud = h('div', { class: 'hud', role: 'status' });
-    this.el = h('section', { class: 'screen editor' }, this.scroller, this.bar, this.boundsEl, this.ring, this.hud);
+    this.el = h('section', { class: 'screen editor' }, this.scroller, this.bar, this.boundsEl, this.ring, this.hud, this.picker);
     this.syncFormat();
     this.toolbar = new Toolbar(this.el, {
       boundsEl: this.boundsEl, paper: () => this.note.paper, scale: () => this.k,
@@ -355,9 +361,10 @@ class Editor {
   }
   /** Draw a tile: all of it, or the part b (note units) that changed. */
   paintTile(t, b) {
-    const k = this.k, x0 = t.x / k, y0 = t.y / k;
+    const k = this.k, x0 = t.x / k, y0 = t.y / k, missing = new Set();
     renderRect(t.ctx, this.note, this.pages, x0, y0, k * DPR, b ? b[0] : x0, b ? b[1] : y0, b ? b[2] : x0 + t.w / k, b ? b[3] : y0 + t.h / k,
-      { offs: this.offs, bgs: this.bgs, skip: this.sel && this.sel.set, breaks: true });
+      { offs: this.offs, bgs: this.bgs, pics: this.pics, missing, skip: this.sel && this.sel.set, breaks: true });
+    for (const id of missing) this.loadPic(id);
   }
   dropTile(t) {
     this.tilePx -= t.canvas.width * t.canvas.height;
@@ -403,6 +410,53 @@ class Editor {
     const img = this.bgs.get(p.id);
     if (img) { if (img.close) img.close(); this.bgs.delete(p.id); }
   }
+  /** Decode a photo for drawing, then draw it where it shows. */
+  loadPic(id) {
+    if (this.pics.has(id) || this.picWant.has(id)) return;
+    this.picWant.add(id);
+    store.bitmap(id).then((img) => {
+      this.picWant.delete(id);
+      if (!img) return;
+      if (this.dead) { if (img.close) img.close(); return; }
+      this.pics.set(id, img);
+      this.prunePics(id);
+      this.pages.forEach((p, pi) => { for (const s of p.strokes) if (s.img === id) this.repaint(this.box(s, pi)); });
+      if (this.sel && this.sel.items.some((t) => t.s.img === id)) this.renderSel();
+    }).catch((err) => { this.picWant.delete(id); console.error(err); });
+  }
+  /** Let go of decoded photos far from the screen once they take up too much memory. */
+  prunePics(keep) {
+    const size = (img) => (img.width || 0) * (img.height || 0);
+    let total = 0;
+    for (const img of this.pics.values()) total += size(img);
+    if (total <= PIC_BUDGET) return;
+    let y0 = Infinity, y1 = -Infinity; // the part of the note that has tiles: on screen or near it
+    for (const t of this.tiles.values()) { y0 = Math.min(y0, t.y / this.k); y1 = Math.max(y1, (t.y + t.h) / this.k); }
+    const near = photosIn(this.pages, this.offs, y0, y1);
+    for (const [id, img] of this.pics) {
+      if (total <= PIC_BUDGET) break;
+      if (id === keep || near.has(id) || (this.sel && this.sel.items.some((t) => t.s.img === id))) continue;
+      if (img.close) img.close();
+      this.pics.delete(id);
+      total -= size(img);
+    }
+  }
+  /** Small copies of the photos at the top of the note, for its picture in the folder view. */
+  loadThumbPics() {
+    const want = photosIn(this.pages, this.offs, 0, PAGE_H);
+    for (const [id, img] of this.thumbPics) if (!want.has(id)) { if (img.close) img.close(); this.thumbPics.delete(id); }
+    const load = [...want].filter((id) => !this.thumbPics.has(id) && !this.thumbPicWant.has(id));
+    if (!load.length) return;
+    this.thumbWait++;
+    Promise.all(load.map((id) => {
+      this.thumbPicWant.add(id);
+      return store.bitmap(id, 720).then((img) => {
+        this.thumbPicWant.delete(id);
+        if (!img) return;
+        if (this.dead || this.thumbPics.has(id)) { if (img.close) img.close(); } else this.thumbPics.set(id, img);
+      });
+    })).catch((err) => console.error(err)).then(() => { this.thumbWait--; });
+  }
   /** Small images of the imported pages at the top of the note, for its picture in the folder view. */
   loadThumbBgs() {
     const want = new Set(this.pages.filter((p, i) => p.bg && this.offs[i] < PAGE_H));
@@ -445,6 +499,13 @@ class Editor {
     if (this.sel && !onSel && cur.tool !== 'lasso') { this.clearSel(); return; }
     this.active = a;
     try { this.scroller.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
+    if (onSel && e.target.classList.contains('sel-grip')) {
+      const B = this.sel.box;
+      a.resize = { at: [x, y], f: 1, ax: B[0], ay: B[1], w: B[2] - B[0], h: B[3] - B[1] };
+      this.sel.el.classList.add('moving');
+      this.sel.bar.classList.add('hide');
+      return;
+    }
     if (onSel) { a.move = [x, y]; this.sel.el.classList.add('moving'); this.sel.bar.classList.add('hide'); return; }
     this.clearSel();
     if (cur.tool === 'lasso') {
@@ -492,6 +553,13 @@ class Editor {
         if (Math.hypot(x - a.lasso[n - 2], y - a.lasso[n - 1]) * this.k >= 2) a.lasso.push(x, y);
       }
       this.live.lasso(a.lasso);
+    } else if (a.resize && this.sel) {
+      // grow or shrink evenly about the top left corner, following the pen along the box's diagonal
+      const [x, y] = this.pt(e, r), R = a.resize, big = Math.max(R.w, R.h);
+      const f = ((R.w + x - R.at[0]) * R.w + (R.h + y - R.at[1]) * R.h) / (R.w * R.w + R.h * R.h);
+      const lo = 24 / (this.k * big), hi = Math.max(lo, (2 * PAGE_W) / big); // at least 24 px on screen, at most 2 pages wide
+      R.f = clamp(f, lo, hi);
+      this.sel.el.style.transform = `scale(${R.f})`;
     } else if (a.move && this.sel) {
       const [x, y] = this.pt(e, r);
       this.sel.dx = x - a.move[0];
@@ -516,7 +584,8 @@ class Editor {
     } else if (a.lasso) {
       this.live.clear();
       this.finishLasso(a.lasso);
-    } else if (a.move) this.dropSel();
+    } else if (a.resize) this.dropResize(a.resize);
+    else if (a.move) this.dropSel();
   };
 
   // ---- shapes: hold the pen still at the end of a stroke ----
@@ -694,10 +763,13 @@ class Editor {
 
   // ---- lasso selection ----
   finishLasso(poly) {
-    if (poly.length < 8) return;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < poly.length; i += 2) { x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]); y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]); }
-    if ((x1 - x0) * this.k < 6 && (y1 - y0) * this.k < 6) return; // a tap, not a loop
+    if (poly.length < 8 || ((x1 - x0) * this.k < 6 && (y1 - y0) * this.k < 6)) { // a tap, not a loop: picks up a photo
+      const t = this.photoAt(poly[0], poly[1]);
+      if (t) this.select([t]);
+      return;
+    }
     const items = [];
     this.pages.forEach((page, pi) => {
       const o = this.offs[pi];
@@ -707,8 +779,21 @@ class Editor {
     });
     if (items.length) this.select(items);
   }
+  /** The photo on top at (x, y), note units, as { page, s }. */
+  photoAt(x, y) {
+    for (let pi = this.pages.length - 1; pi >= 0; pi--) {
+      const page = this.pages[pi], o = this.offs[pi];
+      if (o > y) continue; // a photo only reaches down from its page
+      for (let j = page.strokes.length - 1; j >= 0; j--) {
+        const s = page.strokes[j], p = s.pts;
+        if (s.tool === 'photo' && x >= p[0] && x <= p[3] && y - o >= p[1] && y - o <= p[4]) return { page, s };
+      }
+    }
+    return null;
+  }
   select(items) {
-    const el = h('div', { class: 'sel' }, h('canvas')), bar = this.selBar();
+    const grip = h('div', { class: 'sel-grip', role: 'button', 'aria-label': 'Resize' });
+    const el = h('div', { class: 'sel' }, h('canvas'), grip), bar = this.selBar(items);
     this.sel = { items, set: new Set(items.map((t) => t.s)), box: null, el, bar, dx: 0, dy: 0 };
     this.pagesEl.append(el, bar);
     this.renderSel();
@@ -728,7 +813,8 @@ class Editor {
     for (const t of S.items) {
       const o = this.offs[this.pages.indexOf(t.page)];
       ctx.setTransform(kd, 0, 0, kd, -left * q, (o * k - top) * q);
-      drawStroke(ctx, t.s, paperOf(this.note, t.page), kd);
+      drawItem(ctx, t.s, paperOf(this.note, t.page), kd, this.pics);
+      if (isPhoto(t.s) && !this.pics.has(t.s.img)) this.loadPic(t.s.img);
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.placeBar();
@@ -742,10 +828,11 @@ class Editor {
     const left = clamp(((S.box[0] + S.box[2]) / 2) * k - bw / 2, Math.max(4, vx + 4), Math.min(this.cssW, vx + this.scroller.clientWidth) - bw - 4);
     bar.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
   }
-  selBar() {
+  selBar(items) {
+    const ink = items.some((t) => !isPhoto(t.s)); // colour and thickness are for writing, not photos
     const bar = h('div', { class: 'sel-bar', role: 'toolbar', 'aria-label': 'Selection' },
-      h('button', { 'aria-label': 'Colour', onclick: (e) => this.selColor(e.currentTarget) }, h('span', { class: 'sel-sw' }), h('span', { class: 'lbl' }, 'Colour')),
-      h('button', { 'aria-label': 'Thickness', onclick: (e) => this.selSize(e.currentTarget) }, iconEl('weight', 20), h('span', { class: 'lbl' }, 'Thickness')),
+      ink && h('button', { 'aria-label': 'Colour', onclick: (e) => this.selColor(e.currentTarget) }, h('span', { class: 'sel-sw' }), h('span', { class: 'lbl' }, 'Colour')),
+      ink && h('button', { 'aria-label': 'Thickness', onclick: (e) => this.selSize(e.currentTarget) }, iconEl('weight', 20), h('span', { class: 'lbl' }, 'Thickness')),
       h('button', { 'aria-label': 'Copy', onclick: () => this.selCopy() }, iconEl('copy', 20), h('span', { class: 'lbl' }, 'Copy')),
       h('button', { 'aria-label': 'Cut', onclick: () => this.selCut() }, iconEl('cut', 20), h('span', { class: 'lbl' }, 'Cut')),
       h('button', { 'aria-label': 'Delete', class: 'danger', onclick: () => this.selDelete() }, iconEl('trash', 20), h('span', { class: 'lbl' }, 'Delete')));
@@ -787,46 +874,147 @@ class Editor {
     this.grow(S.box[3]);
   }
   /** Copy the selection, for pasting here or in another note. */
-  selCopy() {
+  async selCopy(said = 'Copied') {
     const S = this.sel;
     if (!S || !S.items.length) return;
-    const [x0, y0, x1, y1] = S.box;
-    setClip(toClip(S.items.map((t) => copyStroke(t.s, { dy: this.offs[this.pages.indexOf(t.page)] })), x0, y0, x1 - x0, y1 - y0));
-    this.flash('Copied', 900, true);
+    const [x0, y0, x1, y1] = S.box, n = ++this.copies;
+    const items = S.items.map((t) => copyStroke(t.s, { dy: this.offs[this.pages.indexOf(t.page)] }));
+    const made = []; // a copied photo keeps its own copy of the image, so pasting works even after this one is gone
+    this.busy++;
+    try {
+      for (const s of items) {
+        if (!isPhoto(s)) continue;
+        const blob = await store.image(s.img), id = uid();
+        if (!blob) continue;
+        await store.saveImages([{ id, noteId: 'clipboard', blob }]);
+        made.push(id);
+        s.img = id;
+      }
+    } catch (err) { console.error(err); } finally { this.busy--; }
+    if (n !== this.copies) { if (made.length) store.deleteImages(made).catch(() => {}); return; } // copied again meanwhile
+    const old = getClip(), oldIds = old ? old.items.filter(isPhoto).map((c) => c.img) : [];
+    setClip(toClip(items, x0, y0, x1 - x0, y1 - y0));
+    if (oldIds.length) store.deleteImages(oldIds).catch(() => {});
+    if (!this.dead) this.flash(said, 900, true);
   }
   selCut() {
     if (!this.sel || !this.sel.items.length) return;
-    this.selCopy();
+    this.selCopy('Cut');
     this.selDelete();
-    this.flash('Cut', 900, true);
   }
   openInsert(btn) {
-    menu(btn, [{ icon: 'paste', label: hasClip() ? 'Paste' : 'Paste (copy something with the lasso first)', disabled: !hasClip(), onClick: () => this.paste() }]);
+    menu(btn, [
+      { icon: 'photo', label: 'Photo or screenshot', onClick: () => this.picker.click() },
+      { icon: 'paste', label: hasClip() ? 'Paste' : 'Paste (copy something with the lasso first)', disabled: !hasClip(), onClick: () => this.paste() },
+    ]);
   }
-  /** Put what was copied in the middle of the screen, selected, so it can be dragged into place. */
-  paste() {
-    const C = getClip();
-    if (!C || this.active) return;
-    this.clearSel();
+  /** The middle of the part of the pages on screen (below the top bar), and its size, in note units. */
+  onScreen() {
     const k = this.k, sr = this.scroller.getBoundingClientRect(), pr = this.pagesEl.getBoundingClientRect();
-    const top = Math.max(sr.top, this.bar.getBoundingClientRect().bottom); // below the top bar
-    const cx = ((Math.max(sr.left, pr.left) + Math.min(sr.right, pr.right)) / 2 - pr.left) / k, cy = ((top + sr.bottom) / 2 - pr.top) / k;
-    const X = clamp(cx - C.w / 2, 0, PAGE_W - C.w), Y = Math.max(0, cy - C.h / 2);
-    this.grow(Y + C.h);
+    const top = Math.max(sr.top, this.bar.getBoundingClientRect().bottom), left = Math.max(sr.left, pr.left), right = Math.min(sr.right, pr.right);
+    return { cx: ((left + right) / 2 - pr.left) / k, cy: ((top + sr.bottom) / 2 - pr.top) / k, w: (right - left) / k, h: (sr.bottom - top) / k };
+  }
+  /** Put items (strokes and photos, note units) on the pages where they start, as one undoable change, selected. */
+  place(list) {
     const ops = [], items = [];
-    for (const c of C.items) {
-      const pts = Float32Array.from(c.pts);
-      for (let i = 0; i < pts.length; i += 3) { pts[i] += X; pts[i + 1] += Y; }
-      const pi = pageAt(this.offs, pts[1]), page = this.pages[pi], o = this.offs[pi]; // on the page where it starts
-      for (let i = 1; i < pts.length; i += 3) pts[i] -= o;
-      const s = { v: 2, tool: c.tool, color: c.color, size: c.size, pts };
-      if (c.a) s.a = c.a;
+    for (const s of list) {
+      const pi = pageAt(this.offs, s.pts[1]), page = this.pages[pi], o = this.offs[pi];
+      for (let i = 1; i < s.pts.length; i += 3) s.pts[i] -= o;
       page.strokes.push(s);
       ops.push({ page, i: page.strokes.length - 1, del: [], ins: [s] });
       items.push({ page, s });
     }
+    if (!items.length) return;
     this.record(ops);
     this.select(items);
+  }
+  /** Put what was copied in the middle of the screen, selected, so it can be dragged into place. */
+  async paste() {
+    const C = getClip();
+    if (!C || this.active || this.pasting) return;
+    this.pasting = true;
+    this.busy++;
+    const imgs = new Map(); // a pasted photo gets its own copy of the image, in this note
+    try {
+      for (const c of C.items) {
+        if (!isPhoto(c) || imgs.has(c.img)) continue;
+        const blob = await store.image(c.img), id = uid();
+        if (!blob) continue; // gone (storage was cleared): pasted without it
+        await store.saveImages([{ id, noteId: this.note.id, blob }]);
+        imgs.set(c.img, id);
+      }
+    } catch (err) { console.error(err); } finally { this.pasting = false; this.busy--; }
+    if (this.dead || this.active) return;
+    this.clearSel();
+    const V = this.onScreen(), X = clamp(V.cx - C.w / 2, 0, PAGE_W - C.w), Y = Math.max(0, V.cy - C.h / 2);
+    this.grow(Y + C.h);
+    const list = [];
+    for (const c of C.items) {
+      if (isPhoto(c) && !imgs.has(c.img)) continue;
+      const pts = Float32Array.from(c.pts);
+      for (let i = 0; i < pts.length; i += 3) { pts[i] += X; pts[i + 1] += Y; }
+      const s = isPhoto(c) ? { v: 2, tool: 'photo', img: imgs.get(c.img), pts } : { v: 2, tool: c.tool, color: c.color, size: c.size, pts };
+      if (c.a) s.a = c.a;
+      list.push(s);
+    }
+    this.place(list);
+  }
+  /** A photo or screenshot from the photo library, the camera or Files: in the middle of the screen, selected. */
+  async insertPhoto(file) {
+    this.busy++;
+    this.flash('Adding picture…', 8000, true);
+    try {
+      const { blob, w, h } = await shrinkImage(file), id = uid();
+      await store.saveImages([{ id, noteId: this.note.id, blob }]);
+      if (this.dead) return;
+      // As big as it is (a pixel to a unit) but at most most of the screen, and not past the page's edges.
+      const V = this.onScreen(), f = Math.min(1, (0.8 * Math.min(PAGE_W, V.w)) / w, (0.7 * V.h) / h);
+      const W = w * f, H = h * f, X = clamp(V.cx - W / 2, 0, PAGE_W - W), Y = Math.max(0, V.cy - H / 2);
+      this.grow(Y + H);
+      this.clearSel();
+      this.hud.classList.remove('show');
+      this.place([photoItem(id, X, Y, W, H)]);
+    } catch (err) {
+      console.error(err);
+      if (!this.dead) { this.hud.classList.remove('show'); toast('That picture could not be opened.'); }
+    } finally { this.busy--; }
+  }
+  /** Images of this note that nothing uses any more (photos deleted, pages removed), and copied photos that can no
+   *  longer be pasted, are deleted on the way out. */
+  tidyImages() {
+    if (this.busy) return; // still storing one: next time
+    const used = new Set();
+    for (const p of this.pages) { if (p.bg) used.add(p.bg); for (const s of p.strokes) if (isPhoto(s)) used.add(s.img); }
+    const C = getClip();
+    if (C) for (const c of C.items) if (isPhoto(c)) used.add(c.img); // copied photos, kept for pasting
+    Promise.all([store.imageIds(this.note.id), store.imageIds('clipboard')]).then(([mine, copied]) => {
+      const gone = [...mine, ...copied].filter((id) => !used.has(id));
+      if (gone.length) return store.deleteImages(gone);
+    }).catch(this.fail);
+  }
+  /** Make the selection the size it was dragged to (one undoable change). */
+  dropResize(R) {
+    const S = this.sel;
+    if (!S) return;
+    S.el.classList.remove('moving');
+    S.bar.classList.remove('hide');
+    if (Math.abs(R.f - 1) < 0.004) { S.el.style.transform = ''; this.placeBar(); return; }
+    const ops = [];
+    S.items = S.items.map((t) => {
+      const pi = this.pages.indexOf(t.page), o = this.offs[pi], i = t.page.strokes.indexOf(t.s);
+      t.page.strokes.splice(i, 1);
+      ops.push({ page: t.page, i, del: [t.s], ins: [] });
+      const s = scaleItem(t.s, R.ax, R.ay - o, R.f);
+      const pj = pageAt(this.offs, s.pts[1] + o), page = this.pages[pj]; // it now belongs where it starts
+      if (pj !== pi) for (let j = 1; j < s.pts.length; j += 3) s.pts[j] += o - this.offs[pj];
+      page.strokes.push(s);
+      ops.push({ page, i: page.strokes.length - 1, del: [], ins: [s] });
+      return { page, s };
+    });
+    S.set = new Set(S.items.map((t) => t.s));
+    this.record(ops);
+    this.renderSel();
+    this.grow(S.box[3]);
   }
   selDelete() {
     const S = this.sel;
@@ -847,6 +1035,7 @@ class Editor {
   restyle(make, from) {
     const S = this.sel, ops = [];
     S.items = (from || S.items).map((t, j) => {
+      if (isPhoto(S.items[j].s)) return S.items[j]; // colour and thickness are for writing
       const cur = S.items[j].s, i = t.page.strokes.indexOf(cur), s = make(t.s);
       t.page.strokes.splice(i, 1, s);
       ops.push({ page: t.page, i, del: [cur], ins: [s] });
@@ -1010,6 +1199,7 @@ class Editor {
     if (j >= 0) s.scrollTop = this.offs[j] * this.k + dy;
     this.updateTiles();
     this.loadThumbBgs(); // the folder view shows the top of the note, which may now be another page
+    this.loadThumbPics();
     this.saveSoon();
     this.saveNote();
   }
@@ -1048,6 +1238,7 @@ class Editor {
     const pages = [...this.toSave], now = Date.now();
     this.toSave.clear();
     for (const p of pages) p.updated = now; // "Today" in the folder view finds pages by this
+    this.loadThumbPics(); // photos may have come or gone at the top of the note
     this.note.updated = now;
     this.note.pageIds = this.pages.map((p) => p.id);
     store.savePages(pages).catch(this.fail);
@@ -1063,7 +1254,8 @@ class Editor {
     const c = document.createElement('canvas');
     c.width = 360;
     c.height = Math.round((360 * PAGE_H) / PAGE_W);
-    renderRegion(c.getContext('2d'), this.note, this.pages, 0, 0, PAGE_H, c.width, { offs: this.offs, bgs: this.thumbBgs });
+    const pics = { get: (id) => this.thumbPics.get(id) || this.pics.get(id) };
+    renderRegion(c.getContext('2d'), this.note, this.pages, 0, 0, PAGE_H, c.width, { offs: this.offs, bgs: this.thumbBgs, pics });
     return c.toDataURL('image/jpeg', 0.82);
   }
   flush() {
@@ -1084,6 +1276,7 @@ class Editor {
     if (this.active) this.onUp({ pointerId: this.active.id, type: 'pointercancel' });
     if (this.pinch) this.zoomCancel();
     this.flush();
+    this.tidyImages();
   }
   destroy() {
     this.dead = true;
@@ -1102,6 +1295,7 @@ class Editor {
     this.dropTiles();
     for (const v of this.views) this.dropBg(v.page);
     for (const img of this.thumbBgs.values()) if (img.close) img.close();
+    for (const img of [...this.pics.values(), ...this.thumbPics.values()]) if (img.close) img.close();
     this.live.destroy();
     this.toolbar.destroy();
     this.fingers.destroy();

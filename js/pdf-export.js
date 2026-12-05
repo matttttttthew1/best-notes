@@ -1,8 +1,8 @@
 // pdf-export.js: notes as PDF files. Each page is drawn exactly as it looks in the app (paper, imported slides,
-// every writing tool) and stored in the PDF as a JPEG, so the file opens and prints anywhere. Each page also carries
+// photos, every writing tool) and stored in the PDF as a JPEG, so the file opens and prints anywhere. Each page also carries
 // its note's title as invisible text, so search, and AI tools such as Claude, know which note a page came from.
 import { store } from './db.js';
-import { PAGE_W, offsets, bbox, renderRegion } from './ink.js';
+import { PAGE_W, offsets, bbox, renderRegion, photosIn } from './ink.js';
 
 const PT = 612; // page width in PDF points: 8.5 inches
 const NOTE = { px: 1700, q: 0.9 }; // a whole note: 200 dpi, for printing
@@ -32,10 +32,11 @@ async function draw(jobs, { px, q }, onProgress) {
       const { note, pages, offs, i } = jobs[j], p = pages[i], units = offs[i + 1] - offs[i];
       canvas.width = px;
       canvas.height = Math.round((units * px) / PAGE_W);
-      const bgs = new Map();
+      const bgs = new Map(), pics = new Map();
       if (p.bg) { const img = await store.bitmap(p.bg); if (img) bgs.set(p.id, img); }
-      renderRegion(ctx, note, pages, offs[i], offs[i], offs[i + 1], px, { offs, bgs });
-      for (const img of bgs.values()) if (img.close) img.close();
+      for (const id of photosIn(pages, offs, offs[i], offs[i + 1])) { const img = await store.bitmap(id); if (img) pics.set(id, img); }
+      renderRegion(ctx, note, pages, offs[i], offs[i], offs[i + 1], px, { offs, bgs, pics });
+      for (const img of [...bgs.values(), ...pics.values()]) if (img.close) img.close();
       const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', q));
       if (!blob) throw new Error('Could not draw page ' + (i + 1));
       out.push({ w: canvas.width, h: canvas.height, size: [PT, Math.round(((PT * units) / PAGE_W) * 100) / 100], jpeg: new Uint8Array(await blob.arrayBuffer()), label: jobs[j].label });

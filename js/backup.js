@@ -3,7 +3,7 @@
 //   README.txt   what the file is and how to restore it
 //   notes.json   folders, notes, pages and their strokes, thumbnails, imported-page records, settings
 //   data.bin     the strokes' points, one list after another (notes.json says where each list is)
-//   files/...    imported PDF pages, as JPEG
+//   files/...    imported PDF pages and photos, as JPEG
 // Restoring adds what this iPad doesn't have and never replaces a note that is newer here.
 import { raw, STORE_NAMES, uid } from './db.js';
 
@@ -199,13 +199,14 @@ const README = (when) => `Best Notes backup, made ${when}.
 To restore it: open Best Notes, tap Backup at the top of the home screen, then "Restore from a backup", and pick this .zip file.
 Restoring adds the notes in it to the iPad. Notes that are newer on the iPad are kept as they are, and nothing on the iPad is deleted.
 
-notes.json holds the folders, notes and pages; data.bin holds the points of every stroke; files/ holds imported PDF pages.
+notes.json holds the folders, notes and pages; data.bin holds the points of every stroke; files/ holds imported PDF pages and photos.
 `;
 
 /** Every folder, note, page and imported page image, as one .zip. onProgress(done, total) while files are added. */
 export async function makeBackup(onProgress) {
   const data = {};
   for (const s of STORE_NAMES) data[s] = await raw.all(s);
+  data.images = data.images.filter((i) => i.noteId !== 'clipboard'); // photos that were copied, not part of any note
   const E = encoder(), stores = {};
   for (const s of STORE_NAMES) stores[s] = data[s].map(E.enc);
   const settings = {};

@@ -5,7 +5,8 @@ import { upgrade } from './ink.js';
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
 const NAME = 'best-notes', VERSION = 2;
-// store name -> indexed field. images: pages imported from a PDF, as JPEG blobs.
+// store name -> indexed field. images: pages imported from a PDF and photos, as JPEG blobs (noteId 'clipboard': photos
+// that were copied, kept for pasting).
 const STORES = { folders: null, notes: 'folderId', pages: 'noteId', thumbs: null, images: 'noteId' };
 
 const req = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -51,6 +52,7 @@ class IDB {
     return req(index ? os.index(index).getAll(key) : os.getAll());
   }
   get(store, id) { return req(this.db.transaction(store).objectStore(store).get(id)); }
+  keys(store, index, key) { return req(this.db.transaction(store).objectStore(store).index(index).getAllKeys(key)); }
   put(store, items) {
     const tx = this.db.transaction(store, 'readwrite'), os = tx.objectStore(store);
     for (const it of list(items)) os.put(it);
@@ -71,6 +73,7 @@ class Memory {
     return (index ? all.filter((o) => o[index] === key) : all).map(copy);
   }
   async get(store, id) { return copy(this.m[store].get(id)); }
+  async keys(store, index, key) { return [...this.m[store].values()].filter((o) => o[index] === key).map((o) => o.id); }
   async put(store, items) { for (const it of list(items)) this.m[store].set(it.id, copy(it)); }
   async del(store, ids) { for (const id of list(ids)) this.m[store].delete(id); }
 }
@@ -125,6 +128,8 @@ export const store = {
   bitmap: (id, width) => store.image(id).then((b) => (b ? decodeImage(b, width) : null)),
   saveImages: (items) => db.put('images', items), // [{ id, noteId, blob }]
   deleteImages: (ids) => db.del('images', ids),
+  /** Ids of a note's images (imported pages and photos), without reading the images. */
+  imageIds: (noteId) => db.keys('images', 'noteId', noteId),
 };
 
 /** Every store by name, record for record, for backups (backup.js). */
@@ -135,6 +140,31 @@ export const raw = {
   put: (s, items) => db.put(s, items),
   del: (s, ids) => db.del(s, ids),
 };
+
+/**
+ * A photo or screenshot made ready to keep: at most `max` px on its longer side, as a JPEG (transparent parts white).
+ * Decoded through an <img>, which turns camera photos the right way up. Returns { blob, w, h }.
+ */
+export async function shrinkImage(file, max = 2048) {
+  const url = URL.createObjectURL(file), im = new Image();
+  try {
+    im.src = url;
+    await im.decode();
+  } finally { URL.revokeObjectURL(url); }
+  const f = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+  const w = Math.max(1, Math.round(im.naturalWidth * f)), h = Math.max(1, Math.round(im.naturalHeight * f));
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(im, 0, 0, w, h);
+  const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+  c.width = c.height = 0;
+  if (!blob) throw new Error('Could not read that picture');
+  return { blob, w, h };
+}
 
 /** Decode an image blob for drawing on a canvas. */
 export async function decodeImage(blob, width) {

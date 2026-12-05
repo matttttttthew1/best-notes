@@ -1,6 +1,8 @@
 // clipboard.js: what was last copied or cut with the lasso, ready to paste into any note. It is kept in localStorage
 // as well, so it is still there after the app is closed and reopened (it is left out of backups).
-// Stored as { w, h, items }: the items are strokes whose points are measured from the top left of what was copied.
+// Stored as { w, h, items }: the items are strokes and photos whose points are measured from the top left of what was
+// copied. A copied photo's image is kept with noteId 'clipboard' (db.js), so it can still be pasted after its note
+// is gone; pasting copies it into the note.
 
 const KEY = 'bn.clipboard';
 let clip; // undefined: not read yet; null: nothing copied
@@ -30,7 +32,7 @@ export function toClip(strokes, x0, y0, w, h) {
   const items = strokes.map((s) => {
     const pts = [];
     for (let i = 0; i < s.pts.length; i += 3) pts.push(r(s.pts[i] - x0), r(s.pts[i + 1] - y0), r(s.pts[i + 2]));
-    const c = { v: 2, tool: s.tool, color: s.color, size: s.size, pts };
+    const c = s.tool === 'photo' ? { v: 2, tool: 'photo', img: s.img, pts } : { v: 2, tool: s.tool, color: s.color, size: s.size, pts };
     if (s.a) c.a = s.a;
     return c;
   });

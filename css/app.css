@@ -217,6 +217,10 @@ svg { display: block; }
 .sel { position: absolute; z-index: 3; touch-action: none; cursor: move; border-radius: 8px; transition: box-shadow .15s; }
 .sel::after { content: ''; position: absolute; inset: 0; border: 1.5px dashed var(--accent); border-radius: 8px; background: rgba(47, 91, 234, .045); pointer-events: none; }
 .sel canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sel { transform-origin: 8px 8px; } /* resizing grows it from its top left corner (renderSel's padding) */
+.sel-grip { position: absolute; right: -11px; bottom: -11px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; background: #FFF; box-shadow: 0 0 0 1.5px var(--accent), 0 2px 6px rgba(16, 24, 40, .25); cursor: nwse-resize; }
+.sel-grip::before { content: ''; position: absolute; inset: -11px; border-radius: 50%; } /* a bigger target */
+.sel.moving .sel-grip { opacity: 0; }
 .sel.moving { box-shadow: 0 10px 30px rgba(16, 24, 40, .16); }
 .sel-bar {
   position: absolute; left: 0; top: 0; z-index: 4; display: flex; gap: 2px; padding: 5px; cursor: default;
