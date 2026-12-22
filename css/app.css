@@ -452,6 +452,7 @@ a.btn.btn-primary { color: #FFF; }
   position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); z-index: 120; transform: translate(-50%, 20px); opacity: 0;
   padding: 12px 18px; border-radius: 14px; background: #16181D; color: #FFF; font-size: 15px; box-shadow: var(--shadow-2);
   transition: transform .3s var(--ease), opacity .3s;
+  pointer-events: none; /* it may lie over the toolbar */
 }
 .toast.show { transform: translate(-50%, 0); opacity: 1; }
 .preview-pill {

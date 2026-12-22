@@ -582,14 +582,22 @@ const unit = (x, y) => { const d = Math.hypot(x, y) || 1; return [x / d, y / d];
 const toward = (a, b) => unit(b[0] - a[0], b[1] - a[1]);
 const plus = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
 
-/** For each point of shape g that can be dragged, the direction pointing away from the shape: where its dot goes. */
-export function outward(g) {
+/**
+ * For each point of shape g that can be dragged, the direction to put its dot in: away from the shape, and where the
+ * next words are least likely to start (so not past an arrow's tip, nor under a boxed answer). was: the directions
+ * so far, while it is being changed, so that the dots don't swap sides.
+ */
+export function outward(g, was) {
   const V = g.V, n = V.length, closed = g.kind === 'polygon' || g.kind === 'rect';
   if (g.kind === 'ellipse') return V.map((p) => toward(g.c, p));
-  if (g.kind === 'arc') { // on past each end, and out from the middle
-    const { c } = circleThrough(...V), way = Math.sign(angleAt(c, V[0], V[1])), along = (p) => { const u = toward(c, p); return [-u[1] * way, u[0] * way]; };
-    const a = along(V[0]);
-    return [[-a[0], -a[1]], toward(c, V[1]), along(V[2])];
+  if (g.kind === 'arc') { const { c } = circleThrough(...V); return V.map((p) => toward(c, p)); }
+  if (g.kind === 'line' || g.kind === 'arrow') { // to one side of it: above, or left if it is upright
+    const u = toward(V[0], V[1]), q = was ? was[0] : [-1, -1.05], s = u[1] * q[0] - u[0] * q[1] < 0 ? -1 : 1, p = [u[1] * s, -u[0] * s];
+    return [p, p];
+  }
+  if (g.kind === 'rect' && Math.abs(toward(V[0], V[1])[1] * toward(V[1], V[2])[1]) < 0.1) { // level: to its left and right
+    const cx = (V[0][0] + V[2][0]) / 2;
+    return V.map((p) => [p[0] < cx ? -1 : 1, 0]);
   }
   return V.map((p, i) => {
     const q = V[i - 1] || (closed ? V[n - 1] : null), w = V[i + 1] || (closed ? V[0] : null);

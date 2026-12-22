@@ -6,7 +6,7 @@ import { dragShape, label, outward, pathOf, shapeOf } from './shapes.js';
 import { TOOLS, paperOf, strokeAlong } from './ink.js';
 
 const OFF = 22;                // CSS px from a new shape's corner to its dot
-const PEN = 15, FINGER = 24;   // CSS px around a dot where it can be picked up
+const NEW = 12, PEN = 15, FINGER = 24; // CSS px around a dot where it can be picked up: beside a new shape, and with the lasso
 const STILL = 3;               // CSS px: moved less than this, it was a tap
 
 export class Dots {
@@ -16,7 +16,9 @@ export class Dots {
     this.el.setAttribute('class', 'dots');
     this.on = null;  // what they are on: { page, s: its stroke, g: its shape, beside }
     this.at = [];    // where they are, CSS px on the pages
-    this.skip = null; // the stroke while it is being changed, not to be drawn on the page meanwhile
+    this.out = null; // which way each is from its corner
+    this.live = false; // is the shape being changed, and so shown on the live layer?
+    this.skip = null; // its stroke meanwhile, not to be drawn on the page (a Set)
   }
   /** Put dots on stroke s of page, if it is a neat shape. beside: a little off its corners. Returns whether it is. */
   show(page, s, beside) {
@@ -27,11 +29,15 @@ export class Dots {
     this.place();
     return true;
   }
-  clear() { this.on = null; this.el.remove(); }
+  clear() {
+    if (this.live) this.ground(); // put away in the middle of a drag (a photo came in): it stays as it was
+    this.on = null;
+    this.el.remove();
+  }
   /** Where they go, at the current zoom. g: the shape, while it is being changed. */
   place(g = this.on && this.on.g) {
     if (!g) return;
-    const { page, s, beside } = this.on, ed = this.ed, k = ed.k, o = ed.offs[ed.pages.indexOf(page)], out = outward(g), off = beside ? OFF + s.pts[2] * k : 0;
+    const { page, s, beside } = this.on, ed = this.ed, k = ed.k, o = ed.offs[ed.pages.indexOf(page)], out = (this.out = outward(g, this.live && this.out)), off = beside ? OFF + s.pts[2] * k : 0;
     const px = g.V.map(([x, y]) => [x * k, (y + o) * k]), [x0, y0] = px[0], n = (v) => v.toFixed(1);
     this.at = px.map(([x, y], i) => [x + out[i][0] * off, y + out[i][1] * off]);
     this.el.style.left = x0 + 'px';
@@ -44,21 +50,21 @@ export class Dots {
     const T = this.on, k = this.ed.k;
     if (!T || (type === 'touch' && T.beside)) return -1; // the hand may well rest on one beside a new shape
     if (!T.page.strokes.includes(T.s)) { this.clear(); return -1; }
-    let best = -1, bd = type === 'touch' ? FINGER : PEN;
-    this.at.forEach((q, i) => { const d = Math.hypot(x * k - q[0], y * k - q[1]); if (d <= bd) { bd = d; best = i; } });
-    return best;
+    const D = this.at.map((q) => Math.hypot(x * k - q[0], y * k - q[1])), i = D.indexOf(Math.min(...D)), q = this.at[i];
+    const gap = Math.min(...this.at.filter((p) => p !== q).map((p) => Math.hypot(p[0] - q[0], p[1] - q[1]))); // on a small shape, leave room to move it
+    return D[i] <= Math.min(T.beside ? NEW : type === 'touch' ? FINGER : PEN, Math.max(8, 0.4 * gap)) ? i : -1;
   }
 
   /** A drag of dot i starts at (x, y). The returned state is for move() and drop(). */
   grab(i, x, y) { return { i, x, y, p: this.on.g.V[i], g: null, moved: false }; }
   move(d, x, y) {
     const T = this.on, ed = this.ed, dx = x - d.x, dy = y - d.y;
+    if (!T) return;
     if (!d.moved) {
       if (Math.hypot(dx, dy) * ed.k < STILL) return;
-      d.moved = true;
-      const under = !!TOOLS[T.s.tool].under;
+      d.moved = this.live = true;
       d.paper = paperOf(ed.note, T.page);
-      ed.live.begin(d.paper, under);
+      ed.live.begin(d.paper, !!TOOLS[T.s.tool].under);
       if (ed.sel) { ed.sel.el.style.visibility = 'hidden'; ed.sel.bar.classList.add('hide'); } else { this.skip = new Set([T.s]); ed.repaint(ed.box(T.s, ed.pages.indexOf(T.page))); }
     }
     const g = dragShape(T.g, d.i, [d.p[0] + dx, d.p[1] + dy], 1 / ed.k) || d.g || T.g; // too small: as it was
@@ -69,11 +75,20 @@ export class Dots {
   }
   /** The shape as a stroke, in note units, like the one it was. */
   stroke(g) { const { page, s } = this.on; return strokeAlong(pathOf(g), s.pts[2], s, this.ed.offs[this.ed.pages.indexOf(page)]); }
-  drop(d) {
-    const { page, s, beside } = this.on, ed = this.ed;
-    if (!d.moved) { if (beside) this.clear(); return; } // a tap on one puts them away
+  /** The live layer lets go of the shape: its stroke shows on the page again. */
+  ground() {
+    const { page, s } = this.on, ed = this.ed;
+    this.live = false;
     this.skip = null;
     ed.live.clear();
+    ed.repaint(ed.box(s, ed.pages.indexOf(page)));
+  }
+  drop(d) {
+    if (!this.on) return;
+    const { page, s, beside } = this.on, ed = this.ed;
+    if (!d.moved) { if (beside) this.clear(); return; } // a tap on one puts them away
+    this.ground();
+    if (!page.strokes.includes(s)) { this.clear(); return; }
     const t = ed.swap(page, s, this.stroke(d.g));
     if (ed.sel) {
       ed.sel.items = [t];

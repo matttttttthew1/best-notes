@@ -28,8 +28,14 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
   Safari's own press-and-hold gestures are switched off on the pages, so a resting hand can't end a stroke early.
 - **Toolbar:** drag it by its grip (or any empty spot). Push it against a wall to dock it:
   left/right walls make it vertical, top/bottom make it horizontal. Drop it mid-screen to float.
-- **Sizes:** tap a dot to pick it; tap the selected dot again to change it; **+** adds a preset (up to 5 per tool).
-- **Colours:** three quick colours per tool; tap the selected one again to change it.
+- **Tools:** ballpoint pen, pencil (textured), highlighter, eraser and lasso. Anything drawn with the fountain pen or
+  marker of earlier versions stays as it was.
+- **Sizes:** up to four per tool on the toolbar. Tap a dot to pick it; tap the selected dot again to change it or take
+  it off the toolbar. The folder after the dots has more sizes, and a slider to make your own. When fewer than four are
+  on the toolbar, **Keep … on the toolbar** in the folder adds the size you're using.
+- **Colours:** four quick ones per pen; tap the selected one again to change it. The folder after them has 40 more
+  (16 for the highlighter) and any you mix yourself with **+**. A colour picked there is used at once, and the quick
+  ones stay as they are.
 - **Smoothing:** tap the selected pen again. The slider (Off to Strong, 50% to start) evens out wobble in new
   strokes for every pen, and the preview shows the effect as you drag. Corners and letter shapes are kept.
 - **Shapes:** draw a line, arrow, circle, ellipse, box, triangle or a few joined straight lines, then keep the
@@ -39,10 +45,16 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
   move it to move the end; the label shows the angle (a line from level, 0–179°; an arrow the way it points,
   counted anticlockwise from pointing right). Handwriting with a pause is left alone. If a shape forms when you
   didn't want one, undo. To turn shapes off, tap the selected pen again and switch off **Shapes**.
+- **Changing a shape:** when a shape has formed, dots appear beside its corners. Drag one to move that corner. A box
+  stays a box and a circle stays a circle (drag it close to square or round and it becomes exactly that), line ends
+  keep to 15° steps, an arc has a dot in the middle to bend it, and the corners of triangles and other straight-sided
+  shapes go anywhere. Write somewhere else, or tap a dot, and they go away; a new line can start right at a corner.
+  To get them back at any time, tap the shape's line with the lasso, or draw a loop round it. Shapes drawn with earlier
+  versions have them too.
 - **Eraser:** when it's picked, two mode buttons appear in the toolbar. *Whole strokes* removes any
   stroke it touches; *Precise* removes only the ink under the eraser and leaves the rest of the stroke.
 - **Lasso (last tool):** draw a loop around writing to select it (a photo is picked up when the loop goes round
-  its middle, or with a tap on it). Drag the selection to move it, drag the round grip at its bottom right corner
+  its middle, or with a tap on it; a shape also with a tap on its line). Drag the selection to move it, drag the round grip at its bottom right corner
   to make it bigger or smaller (writing gets thicker or thinner with it), or use the bar above it: **Colour**,
   **Thickness**, **Copy**, **Cut** or **Delete** (photos have only Copy, Cut and Delete).
 - **Paste:** tap **+** at the top of a note, then **Paste**. What you copied or cut appears in the middle of the
@@ -81,6 +93,10 @@ Deleting the Home Screen icon deletes the notes, so don't remove it, and back th
   PDF is over 100 pages (Claude reads handwriting only in PDFs of up to 100 pages) or over 30 MB (the
   largest file a project takes).
 
+- **Lines jumping across the page while charging** are electrical noise from the charger, which makes the iPad see the
+  Pencil in the wrong place. Jumps that no hand could make are ignored, for writing and for erasing. If it still
+  happens, unplug the iPad while you write or try another charger.
+
 ## Backup
 Your notes are only on the iPad, so keep a copy elsewhere:
 1. On the home screen, tap **Backup** (top right) → **Back up now**.
@@ -108,10 +124,13 @@ again. The first open downloads the update in the background; the next open runs
 | `js/library.js` | Home screen folders, the notes inside a folder, the Backup and Today buttons |
 | `js/editor.js` | Note pages (drawn in tiles, so zooming in stays sharp), Pencil input, eraser, lasso, copy and paste, photos, zoom, undo/redo, saving, page changes |
 | `js/shapes.js` | Recognises the shape a held stroke is meant to be (line, arrow, arc, circle, ellipse, rectangle, triangle…) |
+| `js/dots.js` | The dots that change a shape by its corners |
+| `js/samples.js` | Cleans up the Pencil's positions as they arrive: skips ones delivered twice, ignores impossible jumps |
 | `js/clipboard.js` | What was last copied or cut, kept for pasting into any note |
 | `js/overview.js` | All pages at a glance: go to a page; add, duplicate, move or delete pages |
 | `js/fingers.js` | Finger scrolling, pinch to zoom, two/three-finger taps, and ignoring the hand you write with |
-| `js/toolbar.js` | The floating toolbar, docking, size presets, colours, eraser modes, smoothing and shapes settings |
+| `js/toolbar.js` | The floating toolbar, docking, quick sizes and colours and their folders, eraser modes, smoothing and shapes settings |
+| `js/palette.js` | The colours in the folder, and the ones you add |
 | `js/ink.js` | Stroke shapes, smoothing and rendering for every tool and for photos; paper (lined, dotted, grid, engineering) |
 | `js/db.js` | On-device storage (IndexedDB), including imported PDF pages and photos |
 | `js/backup.js` | Backup and restore: every note in one .zip file, and merging one back in |

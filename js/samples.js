@@ -3,26 +3,37 @@
 //   little). The line then jumped back and went over the same few points again, which the smoothing took for corners.
 //   A batch that repeats what was just given is skipped.
 // - Electrical noise, usually from a charger, can make the iPad see the Pencil far away for an instant. A leap that no
-//   hand could make and that comes straight back is dropped. One that doesn't come back is kept: it may be real, and
-//   writing is never thrown away on a guess.
+//   hand could make is dropped if the pen comes straight back, or lifts at once. If the pen goes on from there it is
+//   kept: it may be real, and writing is never thrown away on a guess.
 
 const SEEN = 24;  // positions remembered, to recognise repeats
-const LEAP = 80;  // CSS px between two positions: faster than a hand can move, at the Pencil's 240 positions a second
-const WAIT = 5;   // positions to wait, after a leap, for the pen to come back
+const LEAP = 80, TICK = 5; // this many CSS px in one position's time (ms, a little more than the Pencil's 1/240 s) is faster than a hand can move
+const WAIT = 12;  // positions to wait, after a leap, for the pen to come back (50 ms)
 
 const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 const same = (a, b) => Math.abs(a.clientX - b.clientX) < 0.01 && Math.abs(a.clientY - b.clientY) < 0.01;
+/** Does the step from b to c go on from the one from a to b: about the same way, and not suddenly much longer or shorter? */
+const steady = (a, b, c) => {
+  const ux = b.clientX - a.clientX, uy = b.clientY - a.clientY, vx = c.clientX - b.clientX, vy = c.clientY - b.clientY;
+  const u = Math.hypot(ux, uy), v = Math.hypot(vx, vy);
+  return Math.min(u, v) > 0.25 * Math.max(u, v) && ux * vx + uy * vy > 0.5 * u * v;
+};
 
 /** The positions of one stroke. Everything given and returned is a pointer event (clientX, clientY, pressure, timeStamp). */
 export class Samples {
   /** down: the event of the pen touching the screen. */
   constructor(down) {
     this.seen = [down];
-    this.at = down;    // the last position taken as real
+    this.at = this.was = down; // the last position taken as real, and the one before it
     this.held = [];    // positions since a leap, until it is clear whether the pen comes back
     this.fine = false; // batches of several positions arrive (otherwise only about 60 a second do, further apart)
   }
   get leap() { return this.fine ? LEAP : 2 * LEAP; }
+  /** Is s further from the last position than a hand could have moved since? After a pause, as when the iPad was busy, it could; and a stroke already going that fast is real. */
+  far(s) {
+    const t = (s.timeStamp - this.at.timeStamp) / (this.fine ? TICK : 3.5 * TICK);
+    return dist(s, this.at) > this.leap * (t > 1 ? Math.min(t, 40) : 1) && !steady(this.was, this.at, s);
+  }
 
   /** The new, believable positions in a batch (often all of them). */
   take(batch) {
@@ -32,8 +43,10 @@ export class Samples {
     if (this.seen.length > SEEN) this.seen.splice(0, this.seen.length - SEEN);
     for (const s of fresh) {
       if (this.held.length && this.settle(s, out)) continue;
-      if (dist(s, this.at) > this.leap) this.held.push(s);
-      else out.push((this.at = s));
+      if (this.far(s)) { this.held.push(s); continue; }
+      out.push(s);
+      this.was = this.at;
+      this.at = s;
     }
     return out;
   }
@@ -53,29 +66,26 @@ export class Samples {
 
   /** A position after a leap: true if it has been dealt with (kept waiting, or let through along with the leap). */
   settle(s, out) {
-    const H = this.held, h = H[H.length - 1], from = H.length > 1 ? H[H.length - 2] : this.at;
+    const H = this.held, h = H[H.length - 1];
     if (this.back(s)) { this.held = []; return false; }
-    const ux = h.clientX - from.clientX, uy = h.clientY - from.clientY, vx = s.clientX - h.clientX, vy = s.clientY - h.clientY;
-    const u = Math.hypot(ux, uy), v = Math.hypot(vx, vy);
-    const goesOn = v > 0.25 * u && ux * vx + uy * vy > 0.5 * u * v; // on and on the same way: a very fast stroke
-    if (!goesOn && H.length < WAIT) { H.push(s); return true; }
+    const fast = steady(H.length > 1 ? H[H.length - 2] : this.at, h, s); // on and on the same way: a very fast stroke
+    if (!fast && H.length < (this.fine ? WAIT : 4)) { H.push(s); return true; }
     out.push(...H, s);
     this.held = [];
+    this.was = h;
     this.at = s;
     return true;
   }
   /** Is s back where the pen was before the leap? */
-  back(s) { return dist(s, this.at) < 0.4 * Math.min(...this.held.map((q) => dist(q, this.at))); }
+  back(s, H = this.held) { return dist(s, this.at) < 0.4 * Math.min(...H.map((q) => dist(q, this.at))); }
 
   /** What is left to add as the pen lifts. up: the pointerup (or pointercancel) event. */
   finish(up) {
     const H = this.held;
     this.held = [];
-    if (up.type !== 'pointerup') return []; // the system took the pen away, just after a leap: that was noise
-    if (!H.length) return this.fine && dist(up, this.at) > LEAP ? [] : [up];
-    this.held = H;
-    const back = this.back(up);
-    this.held = [];
-    return back ? [up] : [...H, up];
+    if (up.type !== 'pointerup') return []; // the system took the pen away, perhaps just after a leap: noise
+    if (!H.length) return this.fine && this.far(up) ? [] : [up];
+    if (this.back(up, H)) return [up];
+    return this.fine ? [] : [...H, up]; // it leapt and was gone: noise too, if positions come fast enough to be sure
   }
 }
