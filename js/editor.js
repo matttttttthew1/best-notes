@@ -13,6 +13,7 @@ import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
 import { recognize, lineShape, arrowShape, slope, heading } from './shapes.js';
 import { getClip, hasClip, setClip, toClip } from './clipboard.js';
+import { Samples } from './samples.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
@@ -494,7 +495,7 @@ class Editor {
     const r = this.pagesEl.getBoundingClientRect(), [x, y] = this.pt(e, r);
     if (!onSel && (x < 0 || x > PAGE_W || y < 0 || y > this.offs[this.offs.length - 1])) return;
     e.preventDefault();
-    const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [] };
+    const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [], in: e.pointerType === 'pen' ? new Samples(e) : null };
     // Something pasted is selected while a pen is picked: a tap away from it only puts it down, it doesn't write.
     if (this.sel && !onSel && cur.tool !== 'lasso') { this.clearSel(); return; }
     this.active = a;
@@ -531,51 +532,60 @@ class Editor {
   onMove = (e) => {
     const a = this.active;
     if (!a || e.pointerId !== a.id) return;
-    const r = this.pagesEl.getBoundingClientRect(); // the page may still be gliding from a fling
     const list = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
-    const evs = list && list.length ? list : [e];
+    let evs = list && list.length ? list : [e];
+    if (a.in) evs = a.in.take(evs); // without repeats and impossible leaps
+    if (!evs.length) return;
+    const r = this.pagesEl.getBoundingClientRect(); // the page may still be gliding from a fling
+    const end = evs[evs.length - 1];
     if (a.b) {
-      if (a.shape) { this.bendShape(a, this.pt(e, r)); return; }
+      if (a.shape) { this.bendShape(a, this.pt(end, r)); return; }
       for (const ev of evs) { const [x, y] = this.pt(ev, r); a.b.add(x, y, a.type === 'pen' ? ev.pressure : 0.5); }
       // Draw slightly ahead of the pen where the browser can predict it (feels lower-latency).
       const pred = e.getPredictedEvents ? e.getPredictedEvents() : null, q = pred && pred.length ? pred[pred.length - 1] : null;
-      this.live.draw(a.b, a.paper, q ? [...this.pt(q, r), a.b.lastW] : null);
+      const near = q && (!a.in || Math.hypot(q.clientX - end.clientX, q.clientY - end.clientY) < a.in.leap);
+      this.live.draw(a.b, a.paper, near ? [...this.pt(q, r), a.b.lastW] : null);
       if (a.hold) {
-        const p = (a.last = this.pt(evs[evs.length - 1], r));
+        const p = (a.last = this.pt(end, r));
         if (Math.hypot(p[0] - a.hold[0], p[1] - a.hold[1]) * this.k > HOLD_PX) this.holdAt(a, p[0], p[1]);
       }
     } else if (a.eraser) {
       for (const ev of evs) this.eraseTo(...this.pt(ev, r));
-      this.moveRing(e);
+      this.moveRing(end);
     } else if (a.lasso) {
       for (const ev of evs) {
         const [x, y] = this.pt(ev, r), n = a.lasso.length;
         if (Math.hypot(x - a.lasso[n - 2], y - a.lasso[n - 1]) * this.k >= 2) a.lasso.push(x, y);
       }
       this.live.lasso(a.lasso);
-    } else if (a.resize && this.sel) {
+    } else this.dragTo(a, this.pt(end, r));
+  };
+  /** A drag of the selection, or of its corner, has got to (x, y), note units. */
+  dragTo(a, [x, y]) {
+    if (!this.sel) return;
+    if (a.resize) {
       // grow or shrink evenly about the top left corner, following the pen along the box's diagonal
-      const [x, y] = this.pt(e, r), R = a.resize, big = Math.max(R.w, R.h);
+      const R = a.resize, big = Math.max(R.w, R.h);
       const f = ((R.w + x - R.at[0]) * R.w + (R.h + y - R.at[1]) * R.h) / (R.w * R.w + R.h * R.h);
       const lo = 24 / (this.k * big), hi = Math.max(lo, (2 * PAGE_W) / big); // at least 24 px on screen, at most 2 pages wide
       R.f = clamp(f, lo, hi);
       this.sel.el.style.transform = `scale(${R.f})`;
-    } else if (a.move && this.sel) {
-      const [x, y] = this.pt(e, r);
+    } else if (a.move) {
       this.sel.dx = x - a.move[0];
       this.sel.dy = y - a.move[1];
       this.sel.el.style.transform = `translate3d(${this.sel.dx * this.k}px, ${this.sel.dy * this.k}px, 0)`;
     }
-  };
+  }
   onUp = (e) => {
     const a = this.active;
     if (!a || e.pointerId !== a.id) return;
     this.active = null;
     clearTimeout(this.holdTimer);
     try { this.scroller.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
+    const r = this.pagesEl.getBoundingClientRect(), rest = a.in ? a.in.finish(e) : e.type === 'pointerup' ? [e] : []; // positions still to come
     if (a.shape) this.commitStroke(this.shapeStroke(a));
     else if (a.b) {
-      if (e.type === 'pointerup') { const [x, y] = this.pt(e, this.pagesEl.getBoundingClientRect()); a.b.add(x, y, 0); }
+      if (e.type === 'pointerup') for (const ev of rest) { const [x, y] = this.pt(ev, r); a.b.add(x, y, ev === e ? 0 : ev.pressure); }
       else if (a.b.raw.length < 5 * 3) { this.live.clear(); return; } // cut off by the system at once: not a dot you meant
       this.commitStroke(a.b.finish());
     } else if (a.eraser) {
@@ -584,8 +594,11 @@ class Editor {
     } else if (a.lasso) {
       this.live.clear();
       this.finishLasso(a.lasso);
-    } else if (a.resize) this.dropResize(a.resize);
-    else if (a.move) this.dropSel();
+    } else {
+      if (a.in && rest.length) this.dragTo(a, this.pt(rest[rest.length - 1], r));
+      if (a.resize) this.dropResize(a.resize);
+      else if (a.move) this.dropSel();
+    }
   };
 
   // ---- shapes: hold the pen still at the end of a stroke ----
