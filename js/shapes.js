@@ -31,6 +31,11 @@ export function heading(a, b) {
   const d = Math.round(-Math.atan2(b[1] - a[1], b[0] - a[0]) / DEG) % 360;
   return d < 0 ? d + 360 : d;
 }
+/** What to say about a shape (from recognize or shapeOf): a line's or an arrow's angle, or else its name. */
+export function label(s) {
+  const [a, b] = s.V || [s.a, s.b];
+  return s.kind === 'line' ? `Line ${slope(a, b)}°` : s.kind === 'arrow' && !s.curved ? `Arrow ${heading(a, b)}°` : s.name;
+}
 /** A straight line from a toward b, its angle set to a multiple of 15 degrees if it is close to one. */
 export function lineShape(a, b) {
   const L = dist(a, b), ang = snapAngle(Math.atan2(b[1] - a[1], b[0] - a[0]));
@@ -390,7 +395,7 @@ function polygonOf(R, size, px) {
     V.push(v);
   }
   V.push(V[0]);
-  return { kind: 'polygon', name: ['Triangle', 'Four-sided shape', 'Pentagon', 'Hexagon'][m - 3], pts: V.flat() };
+  return { kind: 'polygon', name: POLYGONS[m - 3], pts: V.flat() };
 }
 
 function rectangleOf(S, lines) {
@@ -469,4 +474,216 @@ function ellipseOf(R, p0) {
     pts.push(cx + u * c - v * s, cy + u * s + v * c);
   }
   return { kind: 'ellipse', name, pts };
+}
+
+// ---------------- changing a shape afterwards ----------------
+// A neat shape is kept as an ordinary stroke. What shape it is can be told from its points alone, since no hand draws
+// one exactly, so nothing extra is stored: shapes can be moved, resized, copied and backed up like any stroke, and
+// shapes made before they could be changed can be changed too.
+
+const POLYGONS = ['Triangle', 'Four-sided shape', 'Pentagon', 'Hexagon'];
+const LEAST = 8;    // note units (2 mm): nothing can be dragged smaller than this
+const FLAT = 0.01;  // an arc always bulges by this share of its width at least, so it stays an arc
+const PULL = 5;     // CSS px: this close to a neat position, a dragged corner goes to it
+
+/**
+ * The neat shape a finished stroke is, or null if it is handwriting. pts: its points [x, y, radius, ...].
+ * Returns { kind, name, V }, V being the points that can be dragged (dragShape):
+ *   line: its ends.  arrow: its tail and tip.  arc (or a curved arrow): its start, middle and end.
+ *   lines, polygon, rect: its corners.  ellipse: the ends of its two axes, and then c, its centre.
+ * An arrow also has head, the length of its barbs.
+ */
+export function shapeOf(pts) {
+  const n = pts.length / 3, P = [];
+  if (n < 2 || n > 260) return null;
+  for (let i = 0; i < pts.length; i += 3) {
+    if (Math.abs(pts[i + 2] - pts[2]) > 0.02) return null; // a shape is as wide all the way along
+    P.push([pts[i], pts[i + 1]]);
+  }
+  const [x0, y0, x1, y1] = bounds(P), size = Math.hypot(x1 - x0, y1 - y0);
+  const tol = 0.03 + 3e-4 * size; // copied strokes are rounded to 1/100 of a unit
+  if (size < 0.9 * LEAST) return null; // a dot
+  if (n === 2) return { kind: 'line', name: 'Line', V: P };
+  const T = P[n - 2], b1 = P[n - 3], b2 = P[n - 1]; // an arrow ends: tip, barb, tip, barb
+  if (n > 4 && dist(P[n - 4], T) <= tol && dist(b1, T) > tol && Math.abs(dist(b1, T) - dist(b2, T)) <= 2 * tol) {
+    const head = dist(b1, T), body = P.slice(0, n - 3);
+    if (body.length === 2) return { kind: 'arrow', name: 'Arrow', V: body, head };
+    const V = arcPoints(body, tol);
+    return V && { kind: 'arc', name: 'Curved arrow', V, head };
+  }
+  if (dist(P[0], P[n - 1]) <= tol) {
+    if (n > 40) return ellipsePoints(P.slice(0, -1), tol);
+    const V = P.slice(0, -1), m = V.length;
+    if (m < 3 || m > 6 || !longSides(P)) return null;
+    const square = m === 4 && dist(lerp(V[0], V[2], 0.5), lerp(V[1], V[3], 0.5)) <= tol && Math.abs(dist(V[0], V[2]) - dist(V[1], V[3])) <= 2 * tol;
+    return square ? rectangle(V) : { kind: 'polygon', name: POLYGONS[m - 3], V };
+  }
+  const V = n > 8 ? arcPoints(P, tol) : null;
+  if (V) return { kind: 'arc', name: 'Arc', V };
+  return n < 10 && longSides(P) ? { kind: 'lines', name: 'Joined lines', V: P } : null;
+}
+const rectangle = (V) => {
+  const w = dist(V[0], V[1]), h = dist(V[1], V[2]);
+  return { kind: 'rect', name: Math.abs(w - h) <= 1e-3 * Math.max(w, h) + 0.02 ? 'Square' : 'Rectangle', V };
+};
+/** Written lines have their points close together; the corners of a shape are far apart. */
+const longSides = (P) => P.every((p, i) => !i || dist(p, P[i - 1]) >= LEAST / 2);
+
+/** The start, middle and end of the part of a circle that P runs along exactly, in even steps, or null. */
+function arcPoints(P, tol) {
+  const n = P.length, a = P[0], b = P[n - 1], C = circleThrough(a, P[n >> 1], b);
+  if (!C) return null;
+  const { c, r } = C, step = dist(P[2], P[1]);
+  let sweep = 0;
+  for (let i = 1; i < n; i++) {
+    if (Math.abs(dist(P[i], c) - r) > tol) return null;
+    if (i > 1 && i < n - 1 && Math.abs(dist(P[i], P[i - 1]) - step) > 2 * tol) return null; // (the ends may have been erased)
+    sweep += angleAt(c, P[i - 1], P[i]);
+  }
+  if (Math.abs(sweep) > 350 * DEG) return null;
+  const t = Math.atan2(a[1] - c[1], a[0] - c[0]) + sweep / 2;
+  return [a, [c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)], b];
+}
+/** The angle at c from p to q, -pi to pi. */
+const angleAt = (c, p, q) => { const ux = p[0] - c[0], uy = p[1] - c[1], vx = q[0] - c[0], vy = q[1] - c[1]; return Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); };
+function circleThrough(a, m, b) {
+  const x = m[0] - a[0], y = m[1] - a[1], u = b[0] - a[0], v = b[1] - a[1], d = 2 * (x * v - y * u);
+  if (Math.abs(d) < 1e-6 * (x * x + y * y + u * u + v * v)) return null; // in a straight line
+  const p = x * x + y * y, q = u * u + v * v, cx = (v * p - y * q) / d, cy = (x * q - u * p) / d;
+  return { c: [a[0] + cx, a[1] + cy], r: Math.hypot(cx, cy) };
+}
+
+/** An ellipse that the closed path P (its first point left out at the end) goes round exactly, in even steps, or null. */
+function ellipsePoints(P, tol) {
+  const n = P.length;
+  let cx = 0, cy = 0, ax = 0, ay = 0, bx = 0, by = 0;
+  for (const p of P) { cx += p[0] / n; cy += p[1] / n; }
+  P.forEach((p, i) => { // P[i] = centre + A cos t + B sin t
+    const t = (2 * Math.PI * i) / n, c = (2 * Math.cos(t)) / n, s = (2 * Math.sin(t)) / n;
+    ax += (p[0] - cx) * c; ay += (p[1] - cy) * c; bx += (p[0] - cx) * s; by += (p[1] - cy) * s;
+  });
+  for (let i = 0; i < n; i++) {
+    const t = (2 * Math.PI * i) / n, c = Math.cos(t), s = Math.sin(t);
+    if (Math.hypot(cx + ax * c + bx * s - P[i][0], cy + ay * c + by * s - P[i][1]) > tol) return null;
+  }
+  // its axes: where A cos t + B sin t is longest and shortest
+  const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by), round = Math.abs(la - lb) <= 2 * tol && Math.abs(ax * bx + ay * by) <= 2 * tol * Math.max(la, lb);
+  const t = round ? 0 : 0.5 * Math.atan2(2 * (ax * bx + ay * by), la * la - lb * lb), c = Math.cos(t), s = Math.sin(t);
+  const u = [ax * c + bx * s, ay * c + by * s], v = [bx * c - ax * s, by * c - ay * s];
+  return ellipse([cx, cy], u, v, t);
+}
+/** An ellipse with centre c and half axes u and v; it is drawn from the point c + u cos t - v sin t. */
+function ellipse(c, u, v, t) {
+  const a = Math.hypot(...u), b = Math.hypot(...v), round = Math.abs(a - b) <= 0.05 + 1e-3 * Math.max(a, b);
+  return { kind: 'ellipse', name: round ? 'Circle' : 'Ellipse', V: [[c[0] + u[0], c[1] + u[1]], [c[0] + v[0], c[1] + v[1]], [c[0] - u[0], c[1] - u[1]], [c[0] - v[0], c[1] - v[1]]], c, t };
+}
+
+const unit = (x, y) => { const d = Math.hypot(x, y) || 1; return [x / d, y / d]; };
+const toward = (a, b) => unit(b[0] - a[0], b[1] - a[1]);
+const plus = (p, u, d) => [p[0] + u[0] * d, p[1] + u[1] * d];
+
+/** For each point of shape g that can be dragged, the direction pointing away from the shape: where its dot goes. */
+export function outward(g) {
+  const V = g.V, n = V.length, closed = g.kind === 'polygon' || g.kind === 'rect';
+  if (g.kind === 'ellipse') return V.map((p) => toward(g.c, p));
+  if (g.kind === 'arc') { // on past each end, and out from the middle
+    const { c } = circleThrough(...V), way = Math.sign(angleAt(c, V[0], V[1])), along = (p) => { const u = toward(c, p); return [-u[1] * way, u[0] * way]; };
+    const a = along(V[0]);
+    return [[-a[0], -a[1]], toward(c, V[1]), along(V[2])];
+  }
+  return V.map((p, i) => {
+    const q = V[i - 1] || (closed ? V[n - 1] : null), w = V[i + 1] || (closed ? V[0] : null);
+    if (!q || !w) return toward(q || w, p);
+    const a = toward(p, q), b = toward(p, w), x = -a[0] - b[0], y = -a[1] - b[1];
+    return Math.hypot(x, y) > 0.1 ? unit(x, y) : [a[1], -a[0]];
+  });
+}
+
+/**
+ * Shape g (from shapeOf) with its point i dragged to p; null if that is too small. px: one CSS pixel in note units.
+ * The ends of lines and arrows keep to 15-degree steps, as when they are drawn. A box stays a box and a circle a
+ * circle; the corners of other shapes go anywhere. Arcs follow their ends, and bend by their middle.
+ */
+export function dragShape(g, i, p, px = 1) {
+  const V = g.V.slice(), n = V.length, near = (d, size) => d <= Math.min(PULL * px, 0.1 * size);
+  if (g.kind === 'line' || g.kind === 'arrow') {
+    const o = V[1 - i];
+    if (dist(o, p) < LEAST) return null;
+    V[i] = lineShape(o, p).b;
+    return { ...g, V };
+  }
+  if (g.kind === 'arc') {
+    const [a, m, b] = V, u = toward(a, b), L = dist(a, b), dx = m[0] - a[0], dy = m[1] - a[1];
+    if (i === 1) {
+      const mid = lerp(a, b, 0.5), d = (p[0] - mid[0]) * -u[1] + (p[1] - mid[1]) * u[0], least = Math.max(FLAT * L, 0.2);
+      V[1] = plus(mid, [-u[1], u[0]], Math.abs(d) < least ? (d < 0 ? -least : least) : d);
+      return { ...g, V };
+    }
+    V[i] = p;
+    if (dist(V[0], V[2]) < LEAST) return null;
+    const w = toward(V[0], V[2]), f = dist(V[0], V[2]) / L, x = (dx * u[0] + dy * u[1]) * f, y = (dy * u[0] - dx * u[1]) * f; // the same bend, turned and resized
+    V[1] = [V[0][0] + x * w[0] - y * w[1], V[0][1] + x * w[1] + y * w[0]];
+    return { ...g, V };
+  }
+  if (g.kind === 'rect') {
+    const j = (i + 2) % 4, o = V[j], e = toward(o, V[(j + 1) % 4]), f = toward(o, V[(j + 3) % 4]); // the corner opposite stays put
+    let w = (p[0] - o[0]) * e[0] + (p[1] - o[1]) * e[1], h = (p[0] - o[0]) * f[0] + (p[1] - o[1]) * f[1];
+    const a = Math.max(LEAST, Math.abs(w)), b = Math.max(LEAST, Math.abs(h)), sq = near(Math.abs(a - b), Math.max(a, b)) ? (a + b) / 2 : 0;
+    w = (w < 0 ? -1 : 1) * (sq || a);
+    h = (h < 0 ? -1 : 1) * (sq || b);
+    V[(j + 1) % 4] = plus(o, e, w);
+    V[(j + 3) % 4] = plus(o, f, h);
+    V[i] = plus(plus(o, e, w), f, h);
+    return rectangle(V);
+  }
+  if (g.kind === 'ellipse') return dragEllipse(g, i, p, near);
+  const closed = g.kind === 'polygon', N = [V[i - 1] || (closed ? V[n - 1] : null), V[i + 1] || (closed ? V[0] : null)].filter(Boolean);
+  V[i] = snapCorner(p, N, near);
+  return N.some((q) => dist(q, V[i]) < LEAST) ? null : { ...g, V };
+}
+/** A corner at p, or right beside it where the sides to its neighbours N run exactly at multiples of 15 degrees. */
+function snapCorner(p, N, near) {
+  const L = [];
+  for (const q of N) {
+    const a = Math.atan2(p[1] - q[1], p[0] - q[0]), m = Math.round(a / STEP) * STEP, l = { c: q, u: [Math.cos(m), Math.sin(m)] };
+    l.at = project(l, p);
+    l.d = dist(l.at, p);
+    if (Math.abs(a - m) <= SNAP && near(l.d, Infinity)) L.push(l);
+  }
+  if (L.length === 2) { const x = intersect(L[0], L[1]); if (x && near(dist(x, p) / 1.5, Infinity)) return x; }
+  return L.length ? L.sort((k, l) => k.d - l.d)[0].at : p;
+}
+/** An axis of an ellipse follows p: it gets longer or shorter, and turns if p goes clearly to one side. */
+function dragEllipse(g, i, p, near) {
+  const { V, c, t } = g, s = i < 2 ? 1 : -1, w = [s * (p[0] - c[0]), s * (p[1] - c[1])], long = [dist(V[0], c), dist(V[1], c)], k = i % 2;
+  const u = toward(c, V[0]), v = toward(c, V[1]), turn = Math.sign(u[0] * v[1] - u[1] * v[0]);
+  if (g.name === 'Circle') { const r = Math.max(LEAST / 2, Math.hypot(...w)); return ellipse(c, plus([0, 0], u, r), plus([0, 0], v, r), t); }
+  const own = k ? v : u, was = Math.atan2(own[1], own[0]);
+  let a = Math.atan2(w[1], w[0]);
+  if (own[0] * w[0] + own[1] * w[1] >= Math.cos(8 * DEG) * Math.hypot(...w)) a = was;
+  else { const q = Math.round(a / (90 * DEG)) * 90 * DEG; a = Math.abs(a - q) <= 8 * DEG ? q : snapAngle(a); }
+  let r = Math.max(LEAST / 2, w[0] * Math.cos(a) + w[1] * Math.sin(a));
+  if (near(Math.abs(r - long[1 - k]), r)) r = long[1 - k];
+  const d = [Math.cos(a), Math.sin(a)], e = k ? [d[1] * turn, -d[0] * turn] : [-d[1] * turn, d[0] * turn], o = long[1 - k]; // e: the other axis, still on the same side
+  return k ? ellipse(c, plus([0, 0], e, o), plus([0, 0], d, r), t) : ellipse(c, plus([0, 0], d, r), plus([0, 0], e, o), t);
+}
+
+/** The path [x, y, ...] of shape g, made the same way as by recognize(). */
+export function pathOf(g) {
+  const V = g.V, out = [];
+  if (g.kind === 'arrow') { const [a, b] = V; return [...a, ...b, ...barbs(b, Math.atan2(b[1] - a[1], b[0] - a[0]), Math.min(g.head, 0.5 * dist(a, b)))]; }
+  if (g.kind === 'arc') {
+    const { c, r } = circleThrough(...V), sweep = angleAt(c, V[0], V[1]) + angleAt(c, V[1], V[2]), t0 = Math.atan2(V[0][1] - c[1], V[0][0] - c[0]);
+    const k = Math.max(8, Math.ceil(Math.abs(sweep) / (3 * DEG))), way = Math.sign(sweep), t1 = t0 + sweep;
+    for (let i = 0; i <= k; i++) { const t = t0 + (sweep * i) / k; out.push(c[0] + r * Math.cos(t), c[1] + r * Math.sin(t)); }
+    if (g.head) out.push(...barbs(V[2], Math.atan2(way * Math.cos(t1), -way * Math.sin(t1)), Math.min(g.head, 0.5 * r * Math.abs(sweep))));
+    return out;
+  }
+  if (g.kind === 'ellipse') {
+    const c = g.c, u = [V[0][0] - c[0], V[0][1] - c[1]], v = [V[1][0] - c[0], V[1][1] - c[1]], a = Math.hypot(...u), b = Math.hypot(...v);
+    const per = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))), k = clamp(Math.round(per / 4), 48, 240);
+    for (let i = 0; i <= k; i++) { const t = (2 * Math.PI * i) / k - g.t, x = Math.cos(t), y = Math.sin(t); out.push(c[0] + u[0] * x + v[0] * y, c[1] + u[1] * x + v[1] * y); }
+    return out;
+  }
+  return (g.kind === 'polygon' || g.kind === 'rect' ? [...V, V[0]] : V).flat();
 }

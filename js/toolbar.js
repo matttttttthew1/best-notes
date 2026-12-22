@@ -270,7 +270,7 @@ export class Toolbar {
       h('p', { class: 'sp-note' }, 'Evens out wobble in new strokes, for every pen. Corners and letter shapes are kept.'),
       h('div', { class: 'sp-sep' }),
       h('div', { class: 'sp-head sp-switch' }, h('strong', null, 'Shapes'), shapes),
-      h('p', { class: 'sp-note' }, 'Hold the Pencil still at the end of a line, arrow, circle or box and it becomes neat. Lines snap to 15° steps.')), { side: this.popSide() });
+      h('p', { class: 'sp-note' }, 'Hold the Pencil still at the end of a line, arrow, circle or box and it becomes neat. Lines snap to 15° steps. Drag the dots to change it; tap a shape with the lasso to get them back.')), { side: this.popSide() });
     draw();
   }
 

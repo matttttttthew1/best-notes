@@ -7,14 +7,15 @@
 // copies, moves and deletes whole pages.
 import { h, iconEl, menu, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid, shrinkImage } from './db.js';
-import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawItem, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, scaleItem, photoItem, photosIn, isPhoto, paperOf, inkColor } from './ink.js';
+import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawItem, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, strokeAlong, scaleItem, photoItem, photosIn, isPhoto, paperOf } from './ink.js';
 import { Toolbar } from './toolbar.js';
 import { colorPanel } from './palette.js';
 import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
-import { recognize, lineShape, arrowShape, slope, heading } from './shapes.js';
+import { recognize, lineShape, arrowShape, label, shapeOf } from './shapes.js';
 import { getClip, hasClip, setClip, toClip } from './clipboard.js';
 import { Samples } from './samples.js';
+import { Dots } from './dots.js';
 
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 const TILE = 512;          // CSS px: the pages are drawn in square tiles this size
@@ -22,6 +23,7 @@ const TILE_BUDGET = 24e6;  // device px of tiles kept at most, unless the screen
 const MIN_ZOOM = 0.5, MAX_ZOOM = 4; // against the page filling the width of the screen
 const SNAP = 0.06;         // a zoom this close to 1 becomes exactly 1
 const HOLD_MS = 500, HOLD_PX = 5; // the pen held this still (CSS px) this long at the end of a stroke: make it a shape
+const TAP = 12;            // CSS px: how close to a shape's line a tap with the lasso picks it up
 const PIC_BUDGET = 24e6;   // px of decoded photos kept at most, unless those on screen alone need more (about 100 MB)
 const STYLE_NAMES = { blank: 'Blank', lined: 'Lined', dotted: 'Dotted', grid: 'Grid', engineering: 'Engineering' };
 const blankPage = (noteId) => ({ id: uid(), noteId, strokes: [] });
@@ -114,7 +116,7 @@ class Editor {
   constructor(note, folder, pages, nav) {
     this.note = note; this.folder = folder; this.nav = nav; this.pages = pages;
     this.views = []; this.undoStack = []; this.redoStack = [];
-    this.toSave = new Set(); this.active = null; this.sel = null;
+    this.toSave = new Set(); this.active = null; this.sel = null; this.dots = new Dots(this);
     this.saveTimer = 0; this.cssW = 0; this.cssH = 0; this.boardW = 0; this.k = 0; this.bands = new Map(); this.raf = 0;
     this.tiles = new Map(); this.tilePx = 0; this.tileRaf = 0; this.view = null; this.spot = null; this.layoutW = 0; this.pinch = null; this.snap = null;
     this.zoom = clamp(+note.zoom || 1, MIN_ZOOM, MAX_ZOOM);
@@ -180,7 +182,7 @@ class Editor {
     this.syncFormat();
     this.toolbar = new Toolbar(this.el, {
       boundsEl: this.boundsEl, paper: () => this.note.paper, scale: () => this.k,
-      onChange: (cur) => { if (cur.tool !== 'lasso') this.clearSel(); },
+      onChange: (cur) => { if (cur.tool !== 'lasso') this.clearSel(); else if (!this.sel) this.dots.clear(); },
     });
     this.live = new LiveLayer(this);
 
@@ -264,7 +266,7 @@ class Editor {
       s.scrollLeft = spot[0] * this.k + this.pagesEl.offsetLeft - vw / 2;
       s.scrollTop = spot[1] * this.k + this.pagesEl.offsetTop;
     }
-    if (this.sel) this.renderSel();
+    if (this.sel) this.renderSel(); else this.dots.place();
   }
   sizeViews(from) {
     const k = this.k, o = this.offs;
@@ -365,7 +367,7 @@ class Editor {
   paintTile(t, b) {
     const k = this.k, x0 = t.x / k, y0 = t.y / k, missing = new Set();
     renderRect(t.ctx, this.note, this.pages, x0, y0, k * DPR, b ? b[0] : x0, b ? b[1] : y0, b ? b[2] : x0 + t.w / k, b ? b[3] : y0 + t.h / k,
-      { offs: this.offs, bgs: this.bgs, pics: this.pics, missing, skip: this.sel && this.sel.set, breaks: true });
+      { offs: this.offs, bgs: this.bgs, pics: this.pics, missing, skip: this.dots.skip || (this.sel && this.sel.set), breaks: true });
     for (const id of missing) this.loadPic(id);
   }
   dropTile(t) {
@@ -493,14 +495,15 @@ class Editor {
     }
     const onSel = !!(this.sel && this.sel.el.contains(e.target));
     if (e.pointerType === 'touch' && !onSel) return; // fingers scroll
-    const r = this.pagesEl.getBoundingClientRect(), [x, y] = this.pt(e, r);
-    if (!onSel && (x < 0 || x > PAGE_W || y < 0 || y > this.offs[this.offs.length - 1])) return;
+    const r = this.pagesEl.getBoundingClientRect(), [x, y] = this.pt(e, r), dot = this.dots.near(x, y, e.pointerType);
+    if (!onSel && dot < 0 && (x < 0 || x > PAGE_W || y < 0 || y > this.offs[this.offs.length - 1])) return;
     e.preventDefault();
     const cur = this.toolbar.current(), a = { id: e.pointerId, type: e.pointerType, ops: [], in: e.pointerType === 'pen' ? new Samples(e) : null };
     // Something pasted is selected while a pen is picked: a tap away from it only puts it down, it doesn't write.
-    if (this.sel && !onSel && cur.tool !== 'lasso') { this.clearSel(); return; }
+    if (this.sel && !onSel && dot < 0 && cur.tool !== 'lasso') { this.clearSel(); return; }
     this.active = a;
     try { this.scroller.setPointerCapture(e.pointerId); } catch (_) { /* synthetic events */ }
+    if (dot >= 0) { a.dot = this.dots.grab(dot, x, y); return; }
     if (onSel && e.target.classList.contains('sel-grip')) {
       const B = this.sel.box;
       a.resize = { at: [x, y], f: 1, ax: B[0], ay: B[1], w: B[2] - B[0], h: B[3] - B[1] };
@@ -561,8 +564,9 @@ class Editor {
       this.live.lasso(a.lasso);
     } else this.dragTo(a, this.pt(end, r));
   };
-  /** A drag of the selection, or of its corner, has got to (x, y), note units. */
+  /** A drag of a shape's dot, of the selection or of its corner has got to (x, y), note units. */
   dragTo(a, [x, y]) {
+    if (a.dot) { this.dots.move(a.dot, x, y); return; }
     if (!this.sel) return;
     if (a.resize) {
       // grow or shrink evenly about the top left corner, following the pen along the box's diagonal
@@ -584,7 +588,10 @@ class Editor {
     clearTimeout(this.holdTimer);
     try { this.scroller.releasePointerCapture(e.pointerId); } catch (_) { /* already released */ }
     const r = this.pagesEl.getBoundingClientRect(), rest = a.in ? a.in.finish(e) : e.type === 'pointerup' ? [e] : []; // positions still to come
-    if (a.shape) this.commitStroke(this.shapeStroke(a));
+    if (a.shape) {
+      const t = this.commitStroke(this.shapeStroke(a));
+      if (t) this.dots.show(t.page, t.s, true);
+    }
     else if (a.b) {
       if (e.type === 'pointerup') for (const ev of rest) { const [x, y] = this.pt(ev, r); a.b.add(x, y, ev === e ? 0 : ev.pressure); }
       else if (a.b.raw.length < 5 * 3) { this.live.clear(); return; } // cut off by the system at once: not a dot you meant
@@ -597,7 +604,8 @@ class Editor {
       this.finishLasso(a.lasso);
     } else {
       if (a.in && rest.length) this.dragTo(a, this.pt(rest[rest.length - 1], r));
-      if (a.resize) this.dropResize(a.resize);
+      if (a.dot) this.dots.drop(a.dot);
+      else if (a.resize) this.dropResize(a.resize);
       else if (a.move) this.dropSel();
     }
   };
@@ -632,21 +640,15 @@ class Editor {
   showShape(a) {
     const s = a.shape;
     this.live.stroke(this.shapeStroke(a), a.paper);
-    this.flash(s.kind === 'line' ? `Line ${slope(s.a, s.b)}°` : s.kind === 'arrow' && !s.curved ? `Arrow ${heading(s.a, s.b)}°` : s.name, 1000, true);
+    this.flash(label(s), 1000, true);
   }
   /** The shape as a stroke of the pen that drew it. */
-  shapeStroke(a) {
-    const b = a.b, P = a.shape.pts, pts = new Float32Array((P.length / 2) * 3);
-    for (let i = 0, j = 0; i < P.length; i += 2, j += 3) { pts[j] = P[i]; pts[j + 1] = P[i + 1]; pts[j + 2] = a.r; }
-    const s = { v: 2, tool: b.tool, color: b.color, size: b.size, pts };
-    if (TOOLS[b.tool].grain) s.a = b.alpha;
-    return s;
-  }
+  shapeStroke(a) { const b = a.b; return strokeAlong(a.shape.pts, a.r, { tool: b.tool, color: b.color, size: b.size, a: TOOLS[b.tool].grain ? b.alpha : 0 }); }
 
-  /** A finished stroke (note units) goes on the page where it starts. */
+  /** A finished stroke (note units) goes on the page where it starts. Returns { page, s }. */
   commitStroke(s) {
     this.live.clear();
-    if (!s.pts.length) return;
+    if (!s.pts.length) return null;
     const pi = pageAt(this.offs, s.pts[1]), page = this.pages[pi], o = this.offs[pi];
     for (let j = 1; j < s.pts.length; j += 3) s.pts[j] -= o;
     page.strokes.push(s);
@@ -663,6 +665,19 @@ class Editor {
       }
     }
     this.grow(box[3]);
+    return { page, s };
+  }
+  /** Put stroke s (note units) in place of the stroke `old` of page, as one undoable change. Returns { page, s }: it goes on the page where it starts. */
+  swap(page, old, s) {
+    const pi = pageAt(this.offs, s.pts[1]), to = this.pages[pi], i = page.strokes.indexOf(old), was = this.box(old, this.pages.indexOf(page));
+    for (let j = 1; j < s.pts.length; j += 3) s.pts[j] -= this.offs[pi];
+    page.strokes.splice(i, 1, ...(to === page ? [s] : []));
+    if (to === page) this.record([{ page, i, del: [old], ins: [s] }]);
+    else { to.strokes.push(s); this.record([{ page, i, del: [old], ins: [] }, { page: to, i: to.strokes.length - 1, del: [], ins: [s] }]); }
+    const box = this.box(s, pi);
+    this.repaint(union(was, box));
+    this.grow(box[3]);
+    return { page: to, s };
   }
 
   /** Erase along the path from the last eraser position to (x, y), note units. */
@@ -779,8 +794,8 @@ class Editor {
   finishLasso(poly) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < poly.length; i += 2) { x0 = Math.min(x0, poly[i]); x1 = Math.max(x1, poly[i]); y0 = Math.min(y0, poly[i + 1]); y1 = Math.max(y1, poly[i + 1]); }
-    if (poly.length < 8 || ((x1 - x0) * this.k < 6 && (y1 - y0) * this.k < 6)) { // a tap, not a loop: picks up a photo
-      const t = this.photoAt(poly[0], poly[1]);
+    if (poly.length < 8 || ((x1 - x0) * this.k < 6 && (y1 - y0) * this.k < 6)) { // a tap, not a loop: picks up a photo or a shape
+      const t = this.itemAt(poly[0], poly[1]);
       if (t) this.select([t]);
       return;
     }
@@ -793,14 +808,13 @@ class Editor {
     });
     if (items.length) this.select(items);
   }
-  /** The photo on top at (x, y), note units, as { page, s }. */
-  photoAt(x, y) {
+  /** The photo or neat shape (by its line) on top at (x, y), note units, as { page, s }. */
+  itemAt(x, y) {
     for (let pi = this.pages.length - 1; pi >= 0; pi--) {
-      const page = this.pages[pi], o = this.offs[pi];
-      if (o > y) continue; // a photo only reaches down from its page
+      const page = this.pages[pi], Y = y - this.offs[pi];
       for (let j = page.strokes.length - 1; j >= 0; j--) {
         const s = page.strokes[j], p = s.pts;
-        if (s.tool === 'photo' && x >= p[0] && x <= p[3] && y - o >= p[1] && y - o <= p[4]) return { page, s };
+        if (isPhoto(s) ? x >= p[0] && x <= p[3] && Y >= p[1] && Y <= p[4] : hits(s, x, Y, TAP / this.k) && shapeOf(p)) return { page, s };
       }
     }
     return null;
@@ -815,11 +829,13 @@ class Editor {
   }
   /** Draw the selected strokes on the selection layer and place its action bar. */
   renderSel() {
-    const S = this.sel, k = this.k, pad = 8, c = S.el.firstChild;
+    const S = this.sel, k = this.k, c = S.el.firstChild, one = S.items.length === 1 && S.items[0];
+    if (!one || !this.dots.show(one.page, one.s, false)) this.dots.clear();
+    const pad = (S.pad = this.dots.on ? 24 : 8); // a shape's dots need room next to the corner that resizes it
     S.box = null;
     for (const t of S.items) S.box = union(S.box, this.box(t.s, this.pages.indexOf(t.page)));
     const [x0, y0, x1, y1] = S.box, left = x0 * k - pad, top = y0 * k - pad, w = (x1 - x0) * k + 2 * pad, hh = (y1 - y0) * k + 2 * pad;
-    Object.assign(S.el.style, { left: left + 'px', top: top + 'px', width: w + 'px', height: hh + 'px', transform: '' });
+    Object.assign(S.el.style, { left: left + 'px', top: top + 'px', width: w + 'px', height: hh + 'px', transform: '', transformOrigin: `${pad}px ${pad}px` });
     const q = Math.min(DPR, Math.sqrt(12e6 / (w * hh)), 8000 / hh, 8000 / w); // stay inside Safari's canvas limits
     c.width = Math.ceil(w * q);
     c.height = Math.ceil(hh * q);
@@ -836,8 +852,8 @@ class Editor {
   placeBar() {
     const S = this.sel, k = this.k, bar = S.bar, bw = bar.offsetWidth, bh = bar.offsetHeight;
     const visTop = this.bar.getBoundingClientRect().bottom - this.pagesEl.getBoundingClientRect().top + 8;
-    let top = S.box[1] * k - 8 - 12 - bh;
-    if (top < visTop) top = S.box[3] * k + 8 + 12;
+    let top = S.box[1] * k - S.pad - 12 - bh;
+    if (top < visTop) top = S.box[3] * k + S.pad + 12;
     const vx = this.scroller.scrollLeft - this.pagesEl.offsetLeft; // the part of the pages on screen, when zoomed in
     const left = clamp(((S.box[0] + S.box[2]) / 2) * k - bw / 2, Math.max(4, vx + 4), Math.min(this.cssW, vx + this.scroller.clientWidth) - bw - 4);
     bar.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
@@ -854,6 +870,7 @@ class Editor {
     return bar;
   }
   clearSel() {
+    this.dots.clear();
     const S = this.sel;
     if (!S) return;
     this.sel = null;

@@ -627,6 +627,15 @@ export function eraseFrom(s, x, y, R) {
   return out;
 }
 
+/** A stroke along the path P [x, y, ...], moved down by dy: r wide to either side all the way, and otherwise like the stroke `like`. */
+export function strokeAlong(P, r, like, dy = 0) {
+  const pts = new Float32Array((P.length / 2) * 3);
+  for (let i = 0, j = 0; i < P.length; i += 2, j += 3) { pts[j] = P[i]; pts[j + 1] = P[i + 1] + dy; pts[j + 2] = r; }
+  const s = { v: 2, tool: like.tool, color: like.color, size: like.size, pts };
+  if (like.a) s.a = like.a;
+  return s;
+}
+
 /** A changed copy of stroke s: moved by (dx, dy), recoloured, and/or made thicker or thinner by `scale`. */
 export function copyStroke(s, { dx = 0, dy = 0, color, scale } = {}) {
   if (s.tool === 'photo') { const c = photoItem(s.img, 0, 0, 0, 0); c.pts = Float32Array.from(s.pts); for (let i = 0; i < 6; i += 3) { c.pts[i] += dx; c.pts[i + 1] += dy; } return c; }
@@ -658,7 +667,17 @@ export function lassoed(s, poly, pb) {
   if (s.tool === 'photo') return inPolygon(poly, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2); // a loop round its middle
   const p = s.pts, n = p.length / 3, step = Math.max(1, Math.floor(n / 40));
   let inside = 0, total = 0;
-  for (let i = 0; i < n; i += step) { total++; if (inPolygon(poly, p[i * 3], p[i * 3 + 1])) inside++; }
+  const test = (x, y) => { total++; if (inPolygon(poly, x, y)) inside++; };
+  if (n > 40 || n < 2) for (let i = 0; i < n; i += step) test(p[i * 3], p[i * 3 + 1]);
+  else { // few points, perhaps far apart (a line, a box): look along the lines between them
+    const gap = (i) => Math.hypot(p[i * 3] - p[i * 3 - 3], p[i * 3 + 1] - p[i * 3 - 2]);
+    let L = 0;
+    for (let i = 1; i < n; i++) L += gap(i);
+    for (let i = 1; i < n; i++) {
+      const m = Math.max(1, Math.round((40 * gap(i)) / (L || 1)));
+      for (let q = 0; q < m; q++) { const t = (q + 0.5) / m; test(p[i * 3 - 3] + (p[i * 3] - p[i * 3 - 3]) * t, p[i * 3 - 2] + (p[i * 3 + 1] - p[i * 3 - 2]) * t); }
+    }
+  }
   return inside * 2 >= total;
 }
 
