@@ -26,6 +26,7 @@ export function h(tag, props, ...kids) {
 const ICONS = {
   back: '<path d="M14.5 5 7.5 12l7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
   more: '<circle cx="5.5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor" stroke="none"/>',
   undo: '<path d="M8.5 14 4 9.5 8.5 5"/><path d="M4 9.5h10a5.5 5.5 0 0 1 0 11h-3"/>',
   redo: '<path d="M15.5 14 20 9.5 15.5 5"/><path d="M20 9.5H10a5.5 5.5 0 0 0 0 11h3"/>',
@@ -111,8 +112,8 @@ export function shake(el) {
   if (el.animate) el.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 260 });
 }
 
-/** Floating panel next to an anchor element. side: preferred side; flips if it doesn't fit. */
-export function popover(anchor, content, { side = 'bottom', className = '' } = {}) {
+/** Floating panel next to an anchor element. side: preferred side; flips if it doesn't fit. onClose: called once, when it closes. */
+export function popover(anchor, content, { side = 'bottom', className = '', onClose } = {}) {
   const pop = h('div', { class: 'pop ' + className, role: 'dialog' }, content);
   const layer = h('div', { class: 'pop-layer' }, pop);
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } }; // Escape closes only the popover
@@ -120,6 +121,7 @@ export function popover(anchor, content, { side = 'bottom', className = '' } = {
     if (!layer.isConnected) return;
     layer.remove();
     document.removeEventListener('keydown', onKey);
+    if (onClose) onClose();
   }
   layer.addEventListener('pointerdown', (e) => { if (!pop.contains(e.target)) { e.preventDefault(); close(); } });
   document.addEventListener('keydown', onKey);

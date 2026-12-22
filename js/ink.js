@@ -17,11 +17,12 @@ export const TOOLS = {
   fountain:    { name: 'Fountain pen',  min: 1.5, max: 14, thinning: 0.7,  streamline: 0.36, alpha: 1, nib: true },
   pencil:      { name: 'Pencil',        min: 1,   max: 12, thinning: 0.3,  streamline: 0.3,  alpha: 0.85, grain: true },
   marker:      { name: 'Marker',        min: 3,   max: 28, thinning: 0,    streamline: 0.42, alpha: 0.94 },
-  highlighter: { name: 'Highlighter',   min: 8,   max: 48, thinning: 0,    streamline: 0.5,  alpha: 0.4, flat: true, under: true },
+  highlighter: { name: 'Highlighter',   min: 1,   max: 48, thinning: 0,    streamline: 0.5,  alpha: 0.4, flat: true, under: true },
   eraser:      { name: 'Eraser',        min: 4,   max: 60 },
   lasso:       { name: 'Lasso select' },
 };
-export const TOOL_ORDER = Object.keys(TOOLS);
+/** The tools on the toolbar. The fountain pen and the marker are gone from it (v8), but what was written with them still shows. */
+export const TOOL_ORDER = ['pen', 'pencil', 'highlighter', 'eraser', 'lasso'];
 export const isInk = (t) => !!TOOLS[t] && TOOLS[t].thinning !== undefined;
 
 export const PAPER = {

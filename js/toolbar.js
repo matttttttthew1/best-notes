@@ -2,55 +2,70 @@
 // (vertical on the left/right walls, horizontal on the top/bottom walls).
 import { h, iconEl, popover, loadJSON, saveJSON, toast } from './ui.js';
 import { TOOLS, TOOL_ORDER, PAPER, MM_PER_UNIT, SMOOTH_MAX, inkColor, drawStroke, sampleStroke, sampleWobbly } from './ink.js';
+import { colorKind, colorName, colorPanel, sameColor } from './palette.js';
 
 const TOOLS_KEY = 'bn.tools.v1', POS_KEY = 'bn.toolbar.v1';
-const MAX_PRESETS = 5, SNAP = 28;
+const QUICK = 4, SNAP = 28; // QUICK: sizes and colours on the toolbar at most; the rest are in the folder beside them
 const DPR = Math.min(2, window.devicePixelRatio || 1);
 
-export const INK_COLORS = ['ink', '#1D5BD6', '#D83A34', '#1F9D55', '#7A3FD1', '#E8762B', '#0E9AA7', '#D9468F', '#8A5A3B', '#6B7280', '#0B2E6B', '#C99A06'];
-export const HI_COLORS = ['#FFE14D', '#8EF0A3', '#8CD3FF', '#FF9BD2', '#FFB866', '#C8A8FF'];
-export const NAMES = {
-  ink: 'Black (white on black paper)', '#1D5BD6': 'Blue', '#D83A34': 'Red', '#1F9D55': 'Green', '#7A3FD1': 'Purple', '#E8762B': 'Orange',
-  '#0E9AA7': 'Teal', '#D9468F': 'Pink', '#8A5A3B': 'Brown', '#6B7280': 'Grey', '#0B2E6B': 'Navy', '#C99A06': 'Gold',
-  '#FFE14D': 'Yellow', '#8EF0A3': 'Green', '#8CD3FF': 'Blue', '#FF9BD2': 'Pink', '#FFB866': 'Orange', '#C8A8FF': 'Purple',
-};
+// More sizes, in the folder: these, and any you add (note units; the labels are in mm).
+const FINE = [1.2, 1.6, 2.4, 4, 6.3, 7.9, 9.8, 11.8];
+const MORE_SIZES = { pen: FINE, pencil: FINE, highlighter: [2, 3.9, 7.9, 11.8, 17.7, 23.6, 31.5, 43.3], eraser: [4, 5.5, 12, 24, 30, 44, 52, 60] };
 
+// Each tool's quick sizes and colours, and which is in use: an index, or -1 for one from the folder (otherSize, other).
+// more: sizes you added. (Colours you added are shared by all pens: palette.js.)
 function defaults() {
   return {
+    v: 2,
     current: 'pen',
     smooth: 50, // % of SMOOTH_MAX, for every pen
     shapes: true, // hold the Pencil still at the end of a stroke to make it a neat shape
     tools: {
-      pen:         { sizes: [2, 3.2, 5],   size: 1, colors: ['ink', '#1D5BD6', '#D83A34'], color: 0 },
-      fountain:    { sizes: [2.5, 4, 6.5], size: 1, colors: ['ink', '#0B2E6B', '#7A3FD1'], color: 0 },
-      pencil:      { sizes: [2, 3, 5],     size: 1, colors: ['ink', '#6B7280', '#1D5BD6'], color: 0 },
-      marker:      { sizes: [5, 8, 13],    size: 1, colors: ['ink', '#1D5BD6', '#D83A34'], color: 0 },
-      highlighter: { sizes: [14, 20, 28],  size: 1, colors: ['#FFE14D', '#8EF0A3', '#FF9BD2'], color: 0 },
-      eraser:      { sizes: [8, 18, 36],   size: 1, mode: 'stroke' }, // mode: 'stroke' (whole strokes) or 'precise'
+      pen:         { sizes: [2, 3.2, 5],      size: 1, more: [], colors: ['ink', '#1D5BD6', '#D83A34', '#1F9D55'], color: 0 },
+      pencil:      { sizes: [2, 3, 5],        size: 1, more: [], colors: ['ink', '#6B7280', '#1D5BD6', '#D83A34'], color: 0 },
+      highlighter: { sizes: [5.9, 9.8, 13.8], size: 1, more: [], colors: ['#FFE14D', '#8EF0A3', '#FF9BD2', '#8CD3FF'], color: 0 },
+      eraser:      { sizes: [8, 18, 36],      size: 1, more: [], mode: 'stroke' }, // mode: 'stroke' (whole strokes) or 'precise'
       lasso:       {},
     },
   };
 }
+const sameSize = (a, b) => Math.abs(a - b) < 0.05;
+const isSize = (v) => Number.isFinite(v) && v > 0;
+const isColor = (c) => c === 'ink' || /^#[0-9a-f]{6}$/i.test(c);
 function loadTools() {
   const d = defaults(), saved = loadJSON(TOOLS_KEY, null);
   if (saved && saved.tools) {
     for (const t of TOOL_ORDER) {
       const s = saved.tools[t], def = d.tools[t];
       if (!s || (def.sizes && !(Array.isArray(s.sizes) && s.sizes.length))) continue;
+      const first = def.colors;
       Object.assign(def, s);
+      // Before v8 there were three quick colours and up to five sizes, and the highlighter was much wider.
+      if (def.colors) for (const c of first) if (def.colors.length < QUICK && !def.colors.some((q) => sameColor(q, c))) def.colors.push(c);
+      if (t === 'highlighter' && !(saved.v >= 2) && String(s.sizes) === '14,20,28') def.sizes = defaults().tools[t].sizes;
+      if (def.sizes && def.sizes.length > QUICK) {
+        const was = def.sizes[def.size];
+        def.more = [...(def.more || []), ...def.sizes.splice(QUICK)];
+        if (def.size >= QUICK) { def.size = -1; def.otherSize = was; }
+      }
     }
-    if (TOOLS[saved.current]) d.current = saved.current;
+    if (TOOL_ORDER.includes(saved.current)) d.current = saved.current;
     if (Number.isFinite(saved.smooth)) d.smooth = Math.min(100, Math.max(0, Math.round(saved.smooth)));
     if (typeof saved.shapes === 'boolean') d.shapes = saved.shapes;
   }
   for (const t of TOOL_ORDER) {
     const s = d.tools[t];
-    if (s.sizes) s.size = Math.min(Math.max(0, s.size | 0), s.sizes.length - 1);
-    if (s.colors) s.color = Math.min(Math.max(0, s.color | 0), s.colors.length - 1);
+    if (s.sizes) {
+      s.more = Array.isArray(s.more) ? s.more.filter(isSize) : [];
+      if (!(s.size === -1 && isSize(s.otherSize))) s.size = Math.min(Math.max(0, s.size | 0), s.sizes.length - 1);
+    }
+    if (s.colors && !(s.color === -1 && isColor(s.other))) s.color = Math.min(Math.max(0, s.color | 0), s.colors.length - 1);
   }
   if (d.tools.eraser.mode !== 'precise') d.tools.eraser.mode = 'stroke';
   return d;
 }
+const sizeOf = (st) => (st.size < 0 ? st.otherSize : st.sizes[st.size]);
+const colorOf = (st) => (st.color < 0 ? st.other : st.colors[st.color]);
 
 const fmtSize = (u) => { const mm = u * MM_PER_UNIT; return (mm < 10 ? mm.toFixed(1) : Math.round(mm)) + ' mm'; };
 function dotPx(tool, size) {
@@ -64,9 +79,7 @@ const utensil = (inner) => `<svg viewBox="0 0 24 24" width="30" height="30" aria
 const TIP = 'style="fill:var(--tip)"';
 const TOOL_ICONS = {
   pen: utensil(`<rect x="9.6" y="1.6" width="4.8" height="12.2" rx="1.6"/><path d="M13.4 3.4v5"/><path d="M9.6 13.8h4.8l-1.5 4.6h-1.8z" ${TIP}/><path d="M11.1 18.4h1.8L12 21.4z" ${TIP}/>`),
-  fountain: utensil(`<rect x="9.4" y="1.6" width="5.2" height="9.4" rx="2"/><path d="M9.9 11h4.2v2.6H9.9z"/><path d="M9.5 13.6h5L12 21.9z" ${TIP}/><path d="M12 16.2v3" style="stroke:var(--slit)" stroke-width="0.9"/>`),
   pencil: utensil(`<path d="M9.5 4.6h5v9.4h-5z"/><path d="M9.5 4.6V3a1.3 1.3 0 0 1 1.3-1.3h2.4A1.3 1.3 0 0 1 14.5 3v1.6"/><path d="M11.2 4.6V14M12.8 4.6V14" stroke-width="0.8" opacity=".55"/><path d="M9.5 14h5l-1.6 4.2h-1.8z"/><path d="M11.1 18.2h1.8L12 21z" ${TIP}/>`),
-  marker: utensil(`<rect x="8.5" y="1.6" width="7" height="11.4" rx="2"/><path d="M9.4 13h5.2v2.8H9.4z"/><path d="M10.2 15.8h3.6v3.4a1.8 1.8 0 0 1-3.6 0z" ${TIP}/>`),
   highlighter: utensil(`<rect x="8" y="1.6" width="8" height="10.6" rx="2.2"/><path d="M8.8 12.2h6.4l-.9 3.6H9.7z"/><path d="M9.7 15.8h4.6v3.3l-4.6 2.3z" ${TIP}/>`),
   eraser: utensil(`<rect x="7.6" y="3" width="8.8" height="17.6" rx="2.4"/><path d="M7.6 11h8.8"/><path d="M7.6 14.6h8.8v3.6a2.4 2.4 0 0 1-2.4 2.4H10a2.4 2.4 0 0 1-2.4-2.4z" ${TIP}/>`),
   lasso: `<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12.6" cy="9.4" rx="7.9" ry="5.5" stroke-dasharray="2.5 2.3"/><path d="M7.7 13.8c-1.5 1.5-1.3 3.5.5 4.3 1.6.7 1.5 2.4-.4 3.3"/></svg>`,
@@ -112,7 +125,7 @@ export class Toolbar {
 
   current() {
     const t = this.cfg.current, s = this.cfg.tools[t];
-    return { tool: t, size: s.sizes ? s.sizes[s.size] : 0, color: s.colors ? s.colors[s.color] : null, mode: s.mode, smooth: (SMOOTH_MAX * this.cfg.smooth) / 100, shapes: this.cfg.shapes };
+    return { tool: t, size: s.sizes ? sizeOf(s) : 0, color: s.colors ? colorOf(s) : null, mode: s.mode, smooth: (SMOOTH_MAX * this.cfg.smooth) / 100, shapes: this.cfg.shapes };
   }
   setMode(m) {
     const st = this.cfg.tools.eraser;
@@ -134,9 +147,9 @@ export class Toolbar {
     for (const b of this.toolsEl.children) {
       const s = this.cfg.tools[b.dataset.tool];
       b.setAttribute('aria-pressed', String(b.dataset.tool === cur));
-      b.style.setProperty('--tip', s.colors ? inkColor(s.colors[s.color], paper) : '#F2A0B4');
+      b.style.setProperty('--tip', s.colors ? inkColor(colorOf(s), paper) : '#F2A0B4');
     }
-    const color = st.colors ? inkColor(st.colors[st.color], paper) : null;
+    const color = st.colors ? inkColor(colorOf(st), paper) : null;
     this.el.style.setProperty('--dot', color || 'currentColor');
     // show only the groups this tool uses, with a divider between neighbours
     const show = [!!st.mode, !!st.sizes, !!st.colors];
@@ -146,29 +159,32 @@ export class Toolbar {
     this.seps[2].hidden = !(show[1] && show[2]);
     for (const b of this.modesEl.children) b.setAttribute('aria-checked', String(b.dataset.mode === st.mode));
     if (!st.sizes) { this.sizesEl.replaceChildren(); this.colorsEl.replaceChildren(); return; }
+    const dot = (size) => h('span', { class: cur === 'eraser' ? 'dot ring' : 'dot', style: `--d:${dotPx(cur, size)}px` });
+    const folder = (kind, label, inUse, face, open) => h('button', { class: `tb-${kind} tb-folder`, 'aria-label': label, 'aria-haspopup': 'dialog', title: label, 'aria-pressed': String(inUse), onclick: (e) => open(e.currentTarget) },
+      inUse ? face() : h('span', { class: 'fold ' + kind + 's' }));
     this.sizesEl.replaceChildren(...st.sizes.map((size, i) =>
-      h('button', { class: 'tb-size', 'aria-label': `Size ${fmtSize(size)}`, title: fmtSize(size), 'aria-pressed': String(i === st.size), onclick: (e) => this.tapSize(i, e.currentTarget) },
-        h('span', { class: cur === 'eraser' ? 'dot ring' : 'dot', style: `--d:${dotPx(cur, size)}px` }))),
-    st.sizes.length < MAX_PRESETS ? h('button', { class: 'tb-add', 'aria-label': 'Add a size preset', title: 'Add a size preset', onclick: (e) => this.addPreset(e.currentTarget) }, iconEl('plus', 16)) : '');
-    this.colorsEl.replaceChildren(...(st.colors || []).map((c, i) =>
-      h('button', { class: 'tb-color', 'aria-label': NAMES[c] || 'Custom colour', title: NAMES[c] || c, 'aria-pressed': String(i === st.color), onclick: (e) => this.tapColor(i, e.currentTarget) },
-        h('span', { class: 'sw', style: `background:${inkColor(c, paper)}` }))));
+      h('button', { class: 'tb-size', 'aria-label': `Size ${fmtSize(size)}`, title: fmtSize(size), 'aria-pressed': String(i === st.size), onclick: (e) => this.tapSize(i, e.currentTarget) }, dot(size))),
+    folder('size', 'More sizes', st.size < 0, () => dot(st.otherSize), (b) => this.openSizes(b)));
+    const sw = (c) => h('span', { class: 'sw', style: `background:${inkColor(c, paper)}` });
+    this.colorsEl.replaceChildren(...(st.colors ? [...st.colors.map((c, i) =>
+      h('button', { class: 'tb-color', 'aria-label': colorName(c), title: colorName(c), 'aria-pressed': String(i === st.color), onclick: (e) => this.tapColor(i, e.currentTarget) }, sw(c))),
+    folder('color', 'More colours', st.color < 0, () => sw(st.other), (b) => this.openColors(b))] : []));
   }
 
   tapSize(i, btn) {
     const st = this.cfg.tools[this.cfg.current];
     if (i !== st.size) { st.size = i; this.commit(); } else this.openSize(btn);
   }
-  addPreset() {
-    const st = this.cfg.tools[this.cfg.current];
-    st.sizes.push(st.sizes[st.size]);
-    st.size = st.sizes.length - 1;
-    this.commit();
-    this.openSize(this.sizesEl.children[st.size]);
-  }
   tapColor(i, btn) {
     const st = this.cfg.tools[this.cfg.current];
-    if (i !== st.color) { st.color = i; this.commit(); } else this.openColor(btn);
+    if (i !== st.color) { st.color = i; this.commit(); } else this.openColors(btn, i);
+  }
+  /** Write with this size: the quick one, if it is one of those, or else as the one picked from the folder. */
+  useSize(st, v) {
+    const i = st.sizes.findIndex((q) => sameSize(q, v));
+    st.size = i;
+    if (i < 0) st.otherSize = v;
+    this.commit();
   }
 
   popSide() {
@@ -183,7 +199,7 @@ export class Toolbar {
     const val = h('span', { class: 'sp-val' });
     const cv = h('canvas', { class: 'sp-preview', width: 232 * DPR, height: 72 * DPR });
     const range = h('input', { type: 'range', class: 'range', min: T.min, max: T.max, step: 0.1, value: st.sizes[i], 'aria-label': T.name + ' size' });
-    const del = h('button', { class: 'sp-del', disabled: st.sizes.length <= 1 }, iconEl('trash', 18), 'Delete preset');
+    const off = h('button', { class: 'sp-btn', disabled: st.sizes.length <= 1 }, iconEl('minus', 18), 'Take off the toolbar');
     const draw = () => {
       val.textContent = fmtSize(st.sizes[i]);
       this.preview(cv, tool, st, st.sizes[i]);
@@ -193,9 +209,10 @@ export class Toolbar {
     };
     range.addEventListener('input', () => { st.sizes[i] = Math.round(+range.value * 10) / 10; draw(); });
     range.addEventListener('change', () => saveJSON(TOOLS_KEY, this.cfg));
-    const p = popover(btn, h('div', { class: 'size-pop' }, h('div', { class: 'sp-head' }, h('strong', null, T.name), val), cv, range, del), { side: this.popSide() });
-    del.addEventListener('click', () => {
-      st.sizes.splice(i, 1);
+    const p = popover(btn, h('div', { class: 'size-pop' }, h('div', { class: 'sp-head' }, h('strong', null, T.name), val), cv, range, off), { side: this.popSide() });
+    off.addEventListener('click', () => { // it stays in the folder
+      const [v] = st.sizes.splice(i, 1);
+      if (![...MORE_SIZES[tool], ...st.more].some((q) => sameSize(q, v))) st.more.push(v);
       st.size = Math.max(0, Math.min(i, st.sizes.length - 1));
       p.close();
       this.commit();
@@ -220,7 +237,7 @@ export class Toolbar {
       return;
     }
     const kd = k * DPR;
-    const s = sampleStroke(tool, st.colors[st.color], size, k, W / DPR, H / DPR);
+    const s = sampleStroke(tool, colorOf(st), size, k, W / DPR, H / DPR);
     ctx.setTransform(kd, 0, 0, kd, 0, 0);
     drawStroke(ctx, s, paper, kd);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -238,7 +255,7 @@ export class Toolbar {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = PAPER[paper].bg;
       ctx.fillRect(0, 0, cv.width, cv.height);
-      const s = sampleWobbly(tool, st.colors[st.color], Math.min(st.sizes[st.size], 4), (SMOOTH_MAX * cfg.smooth) / 100, cv.width / K, cv.height / K);
+      const s = sampleWobbly(tool, colorOf(st), Math.min(sizeOf(st), 4), (SMOOTH_MAX * cfg.smooth) / 100, cv.width / K, cv.height / K);
       ctx.setTransform(K, 0, 0, K, 0, 0);
       drawStroke(ctx, s, paper, K);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -257,16 +274,63 @@ export class Toolbar {
     draw();
   }
 
-  openColor(btn) {
-    const tool = this.cfg.current, st = this.cfg.tools[tool], i = st.color, paper = this.paper();
-    const colors = tool === 'highlighter' ? HI_COLORS : INK_COLORS;
-    let p;
-    const custom = h('input', { type: 'color', value: inkColor(st.colors[i], paper), 'aria-label': 'Custom colour' });
-    custom.addEventListener('input', () => { st.colors[i] = custom.value; this.commit(); });
-    const grid = h('div', { class: 'pal-grid' }, colors.map((c) =>
-      h('button', { class: 'pal-sw', 'aria-label': NAMES[c] || c, title: NAMES[c] || c, 'aria-pressed': String(c.toLowerCase() === String(st.colors[i]).toLowerCase()), style: `--c:${inkColor(c, paper)}`,
-        onclick: () => { st.colors[i] = c; p.close(); this.commit(); } })));
-    p = popover(btn, h('div', { class: 'pal-pop' }, grid, h('label', { class: 'pal-custom' }, h('span', { class: 'pal-wheel' }, custom), 'Custom colour')), { side: this.popSide() });
+  /** The sizes folder: pick one, or make one with the slider. The quick sizes stay as they are. */
+  openSizes(btn) {
+    const tool = this.cfg.current, st = this.cfg.tools[tool], T = TOOLS[tool], now = sizeOf(st);
+    const all = [];
+    for (const v of [...MORE_SIZES[tool], ...st.more]) if (!all.concat(st.sizes).some((q) => sameSize(q, v))) all.push(v);
+    all.sort((a, b) => a - b);
+    const grid = h('div', { class: 'size-grid' }, all.map((v) =>
+      h('button', { class: 'size-chip', 'aria-label': `Size ${fmtSize(v)}`, 'aria-pressed': String(sameSize(v, now)), onclick: () => { p.close(); this.useSize(st, v); } },
+        h('span', { class: tool === 'eraser' ? 'dot ring' : 'dot', style: `--d:${dotPx(tool, v)}px` }), h('span', { class: 'size-num' }, fmtSize(v)))));
+    const extra = [];
+    if (st.size < 0) {
+      if (st.sizes.length < QUICK) extra.push(h('button', { class: 'sp-btn', onclick: () => { p.close(); st.sizes.push(now); st.sizes.sort((a, b) => a - b); this.useSize(st, now); } }, iconEl('plus', 18), `Keep ${fmtSize(now)} on the toolbar`));
+      if (st.more.some((q) => sameSize(q, now))) {
+        extra.push(h('button', { class: 'sp-del', onclick: () => { // then the closest quick size
+          p.close();
+          st.more = st.more.filter((q) => !sameSize(q, now));
+          this.useSize(st, st.sizes.reduce((a, b) => (Math.abs(b - now) < Math.abs(a - now) ? b : a)));
+        } }, iconEl('trash', 18), `Remove ${fmtSize(now)}`));
+      }
+    }
+    const val = h('span', { class: 'sp-val' }), cv = h('canvas', { class: 'sp-preview', width: 232 * DPR, height: 72 * DPR });
+    const range = h('input', { type: 'range', class: 'range', min: T.min, max: T.max, step: 0.1, value: now, 'aria-label': 'New size' });
+    const make = () => Math.round(+range.value * 10) / 10;
+    const draw = () => { val.textContent = fmtSize(make()); this.preview(cv, tool, st, make()); };
+    range.addEventListener('input', draw);
+    const add = h('button', { class: 'sp-btn', onclick: () => {
+      const v = make();
+      p.close();
+      if (!all.concat(st.sizes).some((q) => sameSize(q, v))) st.more.push(v);
+      this.useSize(st, v);
+    } }, iconEl('plus', 18), 'Add this size');
+    const p = popover(btn, h('div', { class: 'size-pop' }, h('div', { class: 'sp-head' }, h('strong', null, 'Sizes')), grid, extra,
+      h('div', { class: 'sp-sep' }), h('div', { class: 'sp-head' }, h('strong', null, 'New size'), val), cv, range, add), { side: this.popSide() });
+    draw();
+  }
+
+  /** The colours folder. slot: change that quick colour instead; otherwise the quick colours stay as they are. */
+  openColors(btn, slot = -1) {
+    const tool = this.cfg.current, st = this.cfg.tools[tool], before = st.colors.slice();
+    const use = (c) => { // may be called many times, while a new colour is being mixed
+      const i = before.findIndex((q, j) => j !== slot && sameColor(q, c));
+      if (slot < 0) {
+        st.color = i;
+        if (i < 0) st.other = c;
+      } else {
+        st.colors = before.slice();
+        if (i >= 0) st.colors[i] = before[slot]; // already a quick colour: they change places
+        st.colors[slot] = c;
+        st.color = slot;
+      }
+      this.commit();
+    };
+    const panel = colorPanel({
+      title: slot < 0 ? 'Colours' : 'Change this quick colour', kind: colorKind(tool), paper: this.paper(), value: colorOf(st),
+      onPick: (c) => { p.close(); use(c); }, onLive: use,
+    });
+    const p = popover(btn, panel.el, { side: this.popSide(), onClose: panel.finish });
   }
 
   // ---- position, docking and dragging ----

@@ -19,7 +19,6 @@
   --glass: rgba(255, 255, 255, 0.84);
   --glass-edge: rgba(22, 26, 34, 0.08);
   --sel: rgba(47, 91, 234, 0.13);
-  --slit: #FFFFFF;
   --shadow-1: 0 1px 2px rgba(16, 24, 40, .06), 0 3px 10px rgba(16, 24, 40, .06);
   --shadow-2: 0 14px 36px rgba(16, 24, 40, .18), 0 2px 8px rgba(16, 24, 40, .08);
   --ease: cubic-bezier(.2, .8, .2, 1);
@@ -30,7 +29,7 @@
     color-scheme: dark;
     --bg: #111214; --surface: #1C1D21; --surface-2: #26282E; --ink: #F2F3F5; --ink-2: #A3A8B2; --ink-3: #6E737D;
     --line: rgba(255, 255, 255, 0.1); --accent: #6A8DFF; --danger: #FF5A5F; --desk: #0A0B0D;
-    --glass: rgba(30, 31, 36, 0.84); --glass-edge: rgba(255, 255, 255, 0.08); --sel: rgba(106, 141, 255, 0.2); --slit: #1E1F24;
+    --glass: rgba(30, 31, 36, 0.84); --glass-edge: rgba(255, 255, 255, 0.08); --sel: rgba(106, 141, 255, 0.2);
     --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 3px 10px rgba(0, 0, 0, .3); --shadow-2: 0 14px 36px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
   }
 }
@@ -38,7 +37,7 @@
   color-scheme: dark;
   --bg: #111214; --surface: #1C1D21; --surface-2: #26282E; --ink: #F2F3F5; --ink-2: #A3A8B2; --ink-3: #6E737D;
   --line: rgba(255, 255, 255, 0.1); --accent: #6A8DFF; --danger: #FF5A5F; --desk: #0A0B0D;
-  --glass: rgba(30, 31, 36, 0.84); --glass-edge: rgba(255, 255, 255, 0.08); --sel: rgba(106, 141, 255, 0.2); --slit: #1E1F24;
+  --glass: rgba(30, 31, 36, 0.84); --glass-edge: rgba(255, 255, 255, 0.08); --sel: rgba(106, 141, 255, 0.2);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .4), 0 3px 10px rgba(0, 0, 0, .3); --shadow-2: 0 14px 36px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
 }
 
@@ -294,14 +293,22 @@ svg { display: block; }
 .tb-tool[aria-pressed=true] svg { transform: translate(1.5px, -1.5px) scale(1.06); }
 .tb-mode { width: 40px; height: 40px; border-radius: 12px; }
 .tb-mode[aria-checked=true] { background: var(--sel); color: var(--accent); }
-.tb-tool:active, .tb-size:active, .tb-color:active, .tb-add:active { transform: scale(.92); }
-.tb-size, .tb-color, .tb-add { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; transition: box-shadow .15s, transform .15s; }
+.tb-tool:active, .tb-size:active, .tb-color:active { transform: scale(.92); }
+.tb-size, .tb-color { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; transition: box-shadow .15s, transform .15s; }
 .tb-size .dot { width: var(--d); height: var(--d); border-radius: 50%; background: var(--dot); box-shadow: 0 0 0 1px rgba(128, 128, 128, .35); }
 .tb-size .dot.ring { background: transparent; box-shadow: none; border: 2px solid var(--ink-2); }
 .tb-size[aria-pressed=true], .tb-color[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); }
-.tb-add { width: 30px; color: var(--ink-3); }
-.toolbar.v .tb-add { width: 36px; height: 30px; }
 .tb-color .sw { width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .45); }
+/* the folders: more sizes, more colours */
+.fold { width: 26px; height: 26px; border-radius: 8px; background-color: var(--surface-2); box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .4); }
+.fold.colors {
+  background-image: radial-gradient(circle at 31% 31%, #F2554D 3px, transparent 3.6px), radial-gradient(circle at 69% 31%, #F2B01E 3px, transparent 3.6px),
+    radial-gradient(circle at 31% 69%, #2F7DF0 3px, transparent 3.6px), radial-gradient(circle at 69% 69%, #2DB765 3px, transparent 3.6px);
+}
+.fold.sizes {
+  background-image: radial-gradient(circle at 30% 31%, var(--ink-2) 1px, transparent 1.6px), radial-gradient(circle at 67% 31%, var(--ink-2) 1.9px, transparent 2.5px),
+    radial-gradient(circle at 31% 68%, var(--ink-2) 2.7px, transparent 3.3px), radial-gradient(circle at 68% 68%, var(--ink-2) 3.7px, transparent 4.3px);
+}
 .tb-ghost {
   position: absolute; left: 0; top: 0; z-index: 29; pointer-events: none; border-radius: 22px; opacity: 0;
   border: 2px dashed var(--accent); background: rgba(47, 91, 234, .08); transition: opacity .15s, transform .12s var(--ease), width .12s, height .12s;
@@ -325,9 +332,16 @@ svg { display: block; }
 .sp-head { display: flex; justify-content: space-between; align-items: baseline; margin: 2px 4px 10px; font-size: 15px; }
 .sp-val { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .sp-preview { display: block; width: 232px; height: 72px; margin: 0 auto 10px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); }
-.sp-del { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 42px; margin-top: 8px; border-radius: 11px; color: var(--danger); font-weight: 500; }
-.sp-del:active { background: var(--surface-2); }
-.sp-del:disabled { opacity: .35; }
+.sp-del, .sp-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 42px; margin-top: 8px; border-radius: 11px; color: var(--danger); font-weight: 500; }
+.sp-btn { color: var(--accent); }
+.sp-del:active, .sp-btn:active { background: var(--surface-2); }
+.sp-del:disabled, .sp-btn:disabled { opacity: .35; }
+.size-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.size-chip { display: grid; grid-template-rows: 26px auto; place-items: center; gap: 4px; padding: 9px 0 7px; border-radius: 12px; font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.size-chip:active { background: var(--surface-2); }
+.size-chip[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--ink); }
+.size-chip .dot { width: var(--d); height: var(--d); border-radius: 50%; background: var(--ink); }
+.size-chip .dot.ring { background: none; border: 2px solid var(--ink-2); }
 .sp-ends { display: flex; justify-content: space-between; margin: 4px 4px 0; font-size: 12px; color: var(--ink-3); }
 .sp-note { margin: 10px 4px 2px; font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .sp-sep { height: 1px; margin: 14px 2px 12px; background: var(--line); }
@@ -342,15 +356,15 @@ svg { display: block; }
 .range::-moz-range-track { height: 6px; border-radius: 3px; background: var(--surface-2); }
 .range::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: #FFF; box-shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 3px 8px rgba(0, 0, 0, .18); }
 
-.pal-pop { width: 232px; }
-.pal-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.pal-pop { width: 330px; max-width: 100%; padding: 2px; }
+.pal-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px 7px; padding: 0 4px; }
 .pal-sw { aspect-ratio: 1; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .4); transition: transform .15s; }
-.pal-sw[aria-pressed=true] { box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .4), 0 0 0 3px var(--surface), 0 0 0 5px var(--accent); }
+.pal-sw[aria-pressed=true] { box-shadow: inset 0 0 0 1px rgba(128, 128, 128, .4), 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 .pal-sw:active { transform: scale(.9); }
-.pal-custom { display: flex; align-items: center; gap: 10px; height: 46px; margin-top: 10px; padding: 0 4px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 15px; cursor: pointer; }
-.pal-wheel, .swatch.custom { position: relative; display: block; flex: none; border-radius: 50%; background: conic-gradient(#F44, #FD3, #4D6, #3CF, #46F, #C4F, #F44); }
-.pal-wheel { width: 30px; height: 30px; }
-.pal-wheel input, .swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.pal-own { margin: 16px 4px 8px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.pal-add { position: relative; display: grid; place-items: center; background: none; box-shadow: none; border: 1.5px dashed var(--ink-3); color: var(--ink-2); cursor: pointer; }
+.pal-add input, .swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.swatch.custom { position: relative; display: block; flex: none; border-radius: 50%; background: conic-gradient(#F44, #FD3, #4D6, #3CF, #46F, #C4F, #F44); }
 
 .paper-pop { width: 300px; padding: 4px; }
 .pp-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin: 4px 2px 8px; }

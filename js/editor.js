@@ -8,7 +8,8 @@
 import { h, iconEl, menu, popover, paperPicker, saveJSON, toast } from './ui.js';
 import { store, uid, shrinkImage } from './db.js';
 import { PAGE_W, PAGE_H, TOOLS, StrokeBuilder, drawStroke, drawItem, drawLive, renderRect, renderRegion, offsets, bbox, hits, eraseFrom, lassoed, copyStroke, scaleItem, photoItem, photosIn, isPhoto, paperOf, inkColor } from './ink.js';
-import { Toolbar, INK_COLORS, HI_COLORS, NAMES } from './toolbar.js';
+import { Toolbar } from './toolbar.js';
+import { colorPanel } from './palette.js';
 import { Fingers } from './fingers.js';
 import { pageOverview } from './overview.js';
 import { recognize, lineShape, arrowShape, slope, heading } from './shapes.js';
@@ -1059,13 +1060,12 @@ class Editor {
     this.renderSel();
   }
   selColor(btn) {
-    const S = this.sel, hi = S.items.every((t) => t.s.tool === 'highlighter'), paper = this.note.paper;
-    const pick = (c) => { this.restyle((s) => copyStroke(s, { color: c })); };
-    const custom = h('input', { type: 'color', value: inkColor(hi ? HI_COLORS[0] : 'ink', paper), 'aria-label': 'Custom colour' });
-    custom.addEventListener('change', () => pick(custom.value));
-    const grid = h('div', { class: 'pal-grid' }, (hi ? HI_COLORS : INK_COLORS).map((c) =>
-      h('button', { class: 'pal-sw', 'aria-label': NAMES[c] || c, title: NAMES[c] || c, style: `--c:${inkColor(c, paper)}`, onclick: () => { pick(c); this.selPop.close(); } })));
-    this.selPop = popover(btn, h('div', { class: 'pal-pop' }, grid, h('label', { class: 'pal-custom' }, h('span', { class: 'pal-wheel' }, custom), 'Custom colour')), { side: 'bottom' });
+    const S = this.sel, ink = S.items.map((t) => t.s).filter((q) => !isPhoto(q)), all = new Set(ink.map((q) => q.color));
+    const panel = colorPanel({
+      title: 'Colour', kind: ink.every((q) => q.tool === 'highlighter') ? 'hi' : 'ink', paper: this.note.paper, value: all.size === 1 ? ink[0].color : null,
+      onPick: (c) => { this.selPop.close(); if (this.sel === S) this.restyle((s) => copyStroke(s, { color: c })); },
+    });
+    this.selPop = popover(btn, panel.el, { side: 'bottom', onClose: panel.finish });
   }
   selSize(btn) {
     const S = this.sel, orig = S.items.slice();
